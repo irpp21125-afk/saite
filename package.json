@@ -1,0 +1,12 @@
+{
+  "name": "san-andreas-mp",
+  "version": "1.0.0",
+  "description": "Сайт сервера Black Russia (GTA): аккаунты, статистика, форум",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

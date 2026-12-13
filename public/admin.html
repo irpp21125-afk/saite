@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Админ-панель — Black Russia</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div>
+          <span class="logo-text">BLACK RUSSIA</span>
+        </div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/stats">Статистика</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+        <a href="/account">Кабинет</a>
+      </nav>
+
+      <div class="header-auth" id="header-auth">
+        <a href="/login" class="btn btn-sm btn-ghost">Войти</a>
+        <a href="/register" class="btn btn-sm btn-primary">Регистрация</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <h1>Админ-панель</h1>
+        <p>Управление должностями игроков</p>
+      </div>
+
+      <div id="admin-content" style="padding-bottom: 40px;">
+        <div class="empty">
+          <div class="big">⏳</div>
+          <h3>Загрузка...</h3>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="border-top: none;">
+        <span>© <span id="footer-year">2026</span> Black Russia. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script>
+    // Загрузка списка пользователей и должностей
+    async function loadAdminPanel() {
+      const container = document.getElementById('admin-content');
+      
+      if (!currentUser) {
+        window.location.replace('/login?redirect=/admin');
+        return;
+      }
+
+      if (currentUser.rankLevel < 100) {
+        container.innerHTML = `
+          <div class="empty">
+            <div class="big">🔒</div>
+            <h3>Доступ запрещён</h3>
+            <p>Только Основатель (уровень 100) может управлять должностями.</p>
+          </div>
+        `;
+        return;
+      }
+
+      try {
+        const [usersRes, ranksRes] = await Promise.all([
+          fetch('/api/users'),
+          fetch('/api/ranks-list')
+        ]);
+        
+        const users = await usersRes.json();
+        const ranks = await ranksRes.json();
+
+        container.innerHTML = `
+          <div class="panel">
+            <h3>📋 Список игроков</h3>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Никнейм</th>
+                  <th>Текущая должность</th>
+                  <th>Назначить</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${users.map(u => `
+                  <tr>
+                    <td>${u.id}</td>
+                    <td><strong>${escapeHtml(u.username)}</strong></td>
+                    <td>${escapeHtml(u.rank)}</td>
+                    <td>
+                      <select id="rank-${u.id}" style="padding: 6px 10px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px;">
+                        ${ranks.map(r => `<option value="${r.level}" ${r.level === u.rankLevel ? 'selected' : ''}>${r.level} — ${escapeHtml(r.name)}</option>`).join('')}
+                      </select>
+                      <button class="btn btn-sm btn-primary" style="margin-left: 8px;" onclick="setRank(${u.id})">Назначить</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } catch (err) {
+        container.innerHTML = `
+          <div class="empty">
+            <div class="big">❌</div>
+            <h3>Ошибка загрузки</h3>
+            <p>${err.message}</p>
+          </div>
+        `;
+      }
+    }
+
+    async function setRank(userId) {
+      const select = document.getElementById(`rank-${userId}`);
+      const level = parseInt(select.value);
+      
+      try {
+        const res = await fetch('/api/set-rank', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, level })
+        });
+        
+        const data = await res.json();
+        
+        if (res.ok) {
+          alert('Должность назначена');
+          loadAdminPanel();
+        } else {
+          alert(data.error || 'Ошибка');
+        }
+      } catch (err) {
+        alert('Ошибка соединения');
+      }
+    }
+
+    // Загружаем панель после инициализации пользователя
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(loadAdminPanel, 500);
+    });
+  </script>
+</body>
+</html>

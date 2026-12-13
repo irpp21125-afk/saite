@@ -1,0 +1,318 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Black Russia — сервер GTA</title>
+  <meta name="description" content="Игровой сервер Black Russia. Регистрация, личный кабинет, статистика и форум сообщества.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <!-- Шапка -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div>
+          <span class="logo-text">BLACK RUSSIA</span>
+        </div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/stats">Статистика</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+        <a href="/account">Кабинет</a>
+      </nav>
+
+      <div class="header-auth" id="header-auth">
+        <!-- Заполняется через JS -->
+        <a href="/login" class="btn btn-sm btn-ghost">Войти</a>
+        <a href="/register" class="btn btn-sm btn-primary">Регистрация</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-sun" aria-hidden="true"></div>
+
+    <svg class="hero-palm left" viewBox="0 0 240 320" aria-hidden="true">
+      <path d="M120 320 C118 250 116 190 120 130 L128 130 C124 190 124 250 126 320 Z" fill="#120b17"/>
+      <g fill="#120b17">
+        <path d="M124 132 C92 108 52 104 18 118 C56 112 96 116 122 138 Z"/>
+        <path d="M124 132 C156 108 196 104 230 118 C192 112 152 116 126 138 Z"/>
+        <path d="M124 132 C104 96 100 56 114 22 C110 60 116 100 132 126 Z"/>
+        <path d="M124 132 C144 96 148 56 134 22 C138 60 132 100 116 126 Z"/>
+        <path d="M124 132 C88 122 52 134 26 160 C58 140 94 134 120 146 Z"/>
+        <path d="M124 132 C160 122 196 134 222 160 C190 140 154 134 128 146 Z"/>
+      </g>
+      <ellipse cx="124" cy="130" rx="16" ry="10" fill="#120b17"/>
+    </svg>
+
+    <svg class="hero-palm right" viewBox="0 0 240 320" aria-hidden="true">
+      <path d="M120 320 C118 250 116 190 120 130 L128 130 C124 190 124 250 126 320 Z" fill="#0f0a14"/>
+      <g fill="#0f0a14">
+        <path d="M124 132 C92 108 52 104 18 118 C56 112 96 116 122 138 Z"/>
+        <path d="M124 132 C156 108 196 104 230 118 C192 112 152 116 126 138 Z"/>
+        <path d="M124 132 C104 96 100 56 114 22 C110 60 116 100 132 126 Z"/>
+        <path d="M124 132 C144 96 148 56 134 22 C138 60 132 100 116 126 Z"/>
+        <path d="M124 132 C88 122 52 134 26 160 C58 140 94 134 120 146 Z"/>
+        <path d="M124 132 C160 122 196 134 222 160 C190 140 154 134 128 146 Z"/>
+      </g>
+      <ellipse cx="124" cy="130" rx="16" ry="10" fill="#0f0a14"/>
+    </svg>
+
+    <div class="container hero-content">
+      <span class="hero-tag">Добро пожаловать в Блек Раша</span>
+      <h1>BLACK RUSSIA</h1>
+      <p class="lead">
+        Открытый игровой сервер Блек Раша. Создай аккаунт, играй с друзьями
+        и следи за своей статистикой — всё в одном месте.
+      </p>
+      <div class="hero-actions">
+        <a href="/register" class="btn btn-primary">Создать аккаунт</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener" class="btn btn-outline">Перейти на форум ↗</a>
+      </div>
+      <p class="hero-note">Уже есть аккаунт? <a href="/login">Войдите</a></p>
+    </div>
+  </section>
+
+  <main>
+    <!-- Живая статистика -->
+    <section class="section tight">
+      <div class="container">
+        <div class="stats-strip">
+          <div class="stat-box">
+            <div class="stat-num" id="stat-online">0</div>
+            <div class="stat-label">Игроков онлайн</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-registered">0</div>
+            <div class="stat-label">Аккаунтов</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-peak">0</div>
+            <div class="stat-label">Рекорд онлайна</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-servers">0/2</div>
+            <div class="stat-label">Серверов онлайн</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Чем заняться -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Чем <span>заняться</span> в штате</h2>
+            <p class="section-sub">Четыре направления — выбирай своё</p>
+          </div>
+        </div>
+
+        <div class="grid grid-4">
+          <div class="card">
+            <div class="card-icon">🏎️</div>
+            <h3>Гонки</h3>
+            <p>Уличные заезды по всему Блек Раша. Собирай тачки и ставь рекорды трасс.</p>
+          </div>
+          <div class="card">
+            <div class="card-icon">💰</div>
+            <h3>Бизнес</h3>
+            <p>Открывай своё дело, зарабатывай и развивай империю от ларька до корпорации.</p>
+          </div>
+          <div class="card">
+            <div class="card-icon">🤝</div>
+            <h3>Банды</h3>
+            <p>Собери команду, отстаивай территорию и докажи, чья банда сильнее.</p>
+          </div>
+          <div class="card">
+            <div class="card-icon">🚓</div>
+            <h3>Порядок</h3>
+            <p>Вступай в полицию или банду — решай, на чьей стороне закон.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Сервера -->
+    <section class="section" style="padding-top: 0;">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Наши <span>серверы</span></h2>
+            <p class="section-sub">Актуальный статус игровых миров</p>
+          </div>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="card server-card">
+            <div class="server-top">
+              <h3>Black Russia: Classic</h3>
+              <span class="status off">Недоступен</span>
+            </div>
+            <div class="server-ip">IP: скоро</div>
+            <div class="server-meta">
+              <span>Онлайн: 0 / 500</span>
+              <span>Режим: RP</span>
+            </div>
+          </div>
+
+          <div class="card server-card">
+            <div class="server-top">
+              <h3>Black Russia: Racing</h3>
+              <span class="status soon">Скоро</span>
+            </div>
+            <div class="server-ip">IP: скоро</div>
+            <div class="server-meta">
+              <span>Онлайн: 0 / 300</span>
+              <span>Режим: Гонки</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Новости -->
+    <section class="section" style="padding-top: 0;">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Новости <span>проекта</span></h2>
+            <p class="section-sub">Что нового в штате</p>
+          </div>
+          <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Все новости на форуме ↗</a>
+        </div>
+
+        <div class="grid grid-2">
+          <div class="card news-card">
+            <div class="news-date">
+              <b>13</b>
+              <span>Дек</span>
+            </div>
+            <div>
+              <h3>Запуск сайта и личных кабинетов</h3>
+              <p>Открыта регистрация аккаунтов. Теперь у каждого игрока есть свой профиль и баланс в рублях.</p>
+            </div>
+          </div>
+
+          <div class="card news-card">
+            <div class="news-date">
+              <b>01</b>
+              <span>Дек</span>
+            </div>
+            <div>
+              <h3>Скоро: открытие игровых серверов</h3>
+              <p>Мы готовим два сервера — классический и гоночный. Следите за обновлениями на форуме.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Призыв -->
+    <section class="section" style="padding-top: 0;">
+      <div class="container">
+        <div class="card" style="text-align: center; padding: 48px 24px;">
+          <h2 class="section-title" style="margin-bottom: 8px;">Готов <span>погрузиться</span> в Блек Раша?</h2>
+          <p class="section-sub" style="margin-bottom: 24px;">Создай аккаунт за минуту — и ты в деле</p>
+          <a href="/register" class="btn btn-primary">Начать играть</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Подвал -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <div class="logo">
+            <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+              <defs>
+                <linearGradient id="logo-g2" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#ffc93c"/>
+                  <stop offset="1" stop-color="#ff5e3a"/>
+                </linearGradient>
+              </defs>
+              <rect width="64" height="64" rx="16" fill="url(#logo-g2)"/>
+              <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+              <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+              <g fill="#201409" transform="translate(33,27)">
+                <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+                <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+                <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+              </g>
+            </svg>
+            <div>
+              <span class="logo-text">BLACK RUSSIA</span>
+            </div>
+          </div>
+          <p class="footer-about">
+            Фанатский проект по мотивам GTA. Сообщество игроков,
+            статистика и собственные серверы.
+          </p>
+        </div>
+
+        <div>
+          <h4>Навигация</h4>
+          <ul>
+            <li><a href="/">Главная</a></li>
+            <li><a href="/stats">Статистика</a></li>
+            <li><a href="/account">Личный кабинет</a></li>
+            <li><a href="/register">Регистрация</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <h4>Сообщество</h4>
+          <ul>
+            <li><a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум</a></li>
+            <li><a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Правила</a></li>
+            <li><a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Поддержка</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© <span id="footer-year">2026</span> Black Russia. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script>
+    // Загрузка чистой статистики (без пользовательских данных)
+    fetch('/api/stats')
+      .then(r => r.json())
+      .then(data => {
+        document.getElementById('stat-online').textContent = data.online;
+        document.getElementById('stat-registered').textContent = data.registered;
+        document.getElementById('stat-peak').textContent = data.peak;
+        document.getElementById('stat-servers').textContent = `${data.serversOnline}/${data.serversTotal}`;
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
