@@ -4,10 +4,9 @@
   "description": "Сайт сервера Black Russia (GTA): аккаунты, статистика, форум",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "build": "echo Build completed"
+    "start": "node server.js"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=18.0.0"
   }
 }
