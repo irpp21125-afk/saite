@@ -402,6 +402,24 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/claim-founder' && req.method === 'POST') {
+    // Стать Основателем можно ТОЛЬКО пока в системе нет никого с рангом 100.
+    // После первой выдачи этот endpoint больше не сработает.
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    if (user.rank_level >= 100) {
+      return sendJson(res, 200, { ok: true, rank: 'Основатель', note: 'Уже Основатель' });
+    }
+    const users = getAllUsers();
+    if (users.some(u => u.rank_level >= 100)) {
+      return sendJson(res, 409, { error: 'Основатель уже назначен. Команда больше не сработает.' });
+    }
+    updateUserRank(user.id, 100);
+    return sendJson(res, 200, { ok: true, rank: 'Основатель' });
+  }
+
   if (pathname === '/api/set-my-rank' && req.method === 'POST') {
     const user = getSessionUser(cookies[SESSION_COOKIE]);
     if (!user) {
