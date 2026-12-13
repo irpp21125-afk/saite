@@ -151,10 +151,10 @@ function updateAccountPage() {
             </div>
             <div class="rank-level">${rankLevel}</div>
           </div>
+          ${rankLevel >= 100 ? renderRankEditor(rankLevel) : `
           <p class="rank-hint">
-            Должности выдаются администрацией проекта. Список всех должностей — в разделе
-            <a href="/stats">«Статистика»</a>.
-          </p>
+            Должности выдаются администрацией проекта.
+          </p>`}
         </div>
 
         <div class="panel">
@@ -176,6 +176,76 @@ function updateAccountPage() {
       </div>
     </div>
   `;
+}
+
+// ---------------- Панель Основателя (выдача должностей) ----------------
+
+const RANKS = [
+  { level: 100, name: 'Основатель' },
+  { level: 99, name: 'Заместитель Основателя' },
+  { level: 95, name: 'Руководитель' },
+  { level: 90, name: 'Заместитель Руководителя' },
+  { level: 85, name: 'Специальный Администратор' },
+  { level: 80, name: 'Заместитель Спецального Администратора' },
+  { level: 75, name: 'Главный Администратор' },
+  { level: 70, name: 'Основной Заместитель Главного Администратора' },
+  { level: 65, name: 'Заместитель Главного Администратора' },
+  { level: 60, name: 'Куратор Администрации' },
+  { level: 55, name: 'Главный следящий за госс' },
+  { level: 50, name: 'Главный следящий за опг' },
+  { level: 45, name: 'Заместитель Главного Следящего за госс' },
+  { level: 40, name: 'Заместитель Главного Следящего за опг' },
+  { level: 35, name: 'Старший Администратор' },
+  { level: 30, name: 'Администратор' },
+  { level: 25, name: 'Старший модератор' },
+  { level: 20, name: 'Модератор' },
+  { level: 15, name: 'Младший модератор' },
+  { level: 0, name: 'Пользователь' },
+];
+
+function renderRankEditor(currentLevel) {
+  return `
+    <div class="rank-editor">
+      <div class="rank-editor-title">⚡ Панель Основателя</div>
+      <div class="rank-editor-row">
+        <select id="my-rank-select" class="rank-select">
+          ${RANKS.map(r => `<option value="${r.level}" ${r.level === currentLevel ? 'selected' : ''}>${r.level} — ${r.name}</option>`).join('')}
+        </select>
+        <button class="btn btn-sm btn-primary" onclick="setMyRank()">Применить</button>
+      </div>
+      <div id="rank-msg" class="rank-msg"></div>
+    </div>
+  `;
+}
+
+async function setMyRank() {
+  const select = document.getElementById('my-rank-select');
+  const msg = document.getElementById('rank-msg');
+  if (!select) return;
+
+  msg.textContent = 'Сохранение...';
+  msg.className = 'rank-msg';
+
+  try {
+    const res = await apiFetch('/api/set-my-rank', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ level: Number(select.value) })
+    });
+    const data = await res.json();
+
+    if (res.ok) {
+      msg.textContent = `Готово: ${data.rank}`;
+      msg.classList.add('ok');
+      setTimeout(() => window.location.reload(), 800);
+    } else {
+      msg.textContent = data.error || 'Ошибка';
+      msg.classList.add('err');
+    }
+  } catch {
+    msg.textContent = 'Сервер недоступен';
+    msg.classList.add('err');
+  }
 }
 
 // ---------------- Подсветка навигации ----------------

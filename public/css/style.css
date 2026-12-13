@@ -161,6 +161,27 @@ img, svg { display: block; max-width: 100%; }
 }
 .rank-hint { color: var(--muted); font-size: 12.5px; margin-top: 12px; }
 
+/* Панель Основателя */
+.rank-editor { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.rank-editor-title { font-size: 13px; font-weight: 700; color: var(--yellow); margin-bottom: 10px; }
+.rank-editor-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rank-select {
+  flex: 1;
+  min-width: 200px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.rank-select:focus { outline: none; border-color: var(--accent); }
+.rank-msg { font-size: 13px; margin-top: 10px; color: var(--muted); }
+.rank-msg.ok { color: var(--green); }
+.rank-msg.err { color: var(--red); }
+
 /* ---------------- Кнопки ---------------- */
 
 .btn {

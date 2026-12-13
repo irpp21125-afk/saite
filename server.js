@@ -402,6 +402,24 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/set-my-rank' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    if (user.rank_level < 100) {
+      return sendJson(res, 403, { error: 'Доступ только у Основателя.' });
+    }
+    const body = await readJsonBody(req);
+    const level = Number(body.level);
+    const rank = RANKS.find(r => r.level === level);
+    if (!rank) {
+      return sendJson(res, 400, { error: 'Неверный уровень должности.' });
+    }
+    updateUserRank(user.id, level);
+    return sendJson(res, 200, { ok: true, rank: rank.name });
+  }
+
   if (pathname === '/api/config' && req.method === 'GET') {
     return sendJson(res, 200, { forumUrl: FORUM_URL });
   }
