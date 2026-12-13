@@ -391,14 +391,14 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 400, { error: 'Неверный уровень должности.' });
     }
     
-    // Нельзя назначить ранг выше своего
-    if (level > user.rank_level) {
-      return sendJson(res, 403, { error: 'Нельзя назначить ранг выше собственного.' });
-    }
-    
     const target = findUserById(targetId);
     if (!target) {
       return sendJson(res, 404, { error: 'Игрок не найден.' });
+    }
+
+    // Нельзя выдать ранг равный или выше своего (защита от «второго Основателя»)
+    if (level >= user.rank_level && targetId !== user.id) {
+      return sendJson(res, 403, { error: 'Нельзя назначить ранг равный или выше собственного.' });
     }
     
     updateUserRank(targetId, level);
