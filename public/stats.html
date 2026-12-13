@@ -105,12 +105,45 @@
 
       <section class="section" style="padding-top: 0;">
         <div class="panel">
-          <h3>🏆 Таблица лидеров</h3>
-          <div class="empty">
-            <div class="big">📊</div>
-            <h3>Пока пусто</h3>
-            <p>Рейтинг игроков появится после запуска серверов и первых матчей.</p>
-          </div>
+          <h3>👥 Статистика игроков</h3>
+          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+            Все зарегистрированные игроки и их должности
+          </p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th style="width: 60px;">#</th>
+                <th>Никнейм</th>
+                <th>Должность</th>
+                <th style="width: 90px;">Уровень</th>
+              </tr>
+            </thead>
+            <tbody id="players-body">
+              <tr><td colspan="4" style="color: var(--muted); text-align: center;">Загрузка...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" style="padding-top: 0;">
+        <div class="panel">
+          <h3>🛡️ Управление должностями</h3>
+          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+            Выдача должностей доступна от Руководителя (уровень 95) и выше
+          </p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th style="width: 60px;">#</th>
+                <th>Никнейм</th>
+                <th>Должность</th>
+                <th>Назначить</th>
+              </tr>
+            </thead>
+            <tbody id="manage-body">
+              <tr><td colspan="4" style="color: var(--muted); text-align: center;">Загрузка...</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
@@ -184,6 +217,98 @@
         document.getElementById('stat-servers').textContent = `${data.serversOnline}/${data.serversTotal}`;
       })
       .catch(() => {});
+
+    // Загрузка списка игроков
+    let allUsers = [];
+
+    function rankClass(level) {
+      if (level >= 95) return 'rank-staff-top';
+      if (level >= 50) return 'rank-staff';
+      if (level > 0) return 'rank-staff-low';
+      return '';
+    }
+
+    async function loadPlayers() {
+      const playersBody = document.getElementById('players-body');
+      const manageBody = document.getElementById('manage-body');
+
+      try {
+        const res = await fetch('/api/users');
+        allUsers = await res.json();
+
+        if (!allUsers.length) {
+          playersBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--muted);">Пока нет зарегистрированных игроков</td></tr>`;
+          manageBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--muted);">Некого назначать</td></tr>`;
+          return;
+        }
+
+        // Публичная таблица
+        playersBody.innerHTML = allUsers.map((u, i) => `
+          <tr>
+            <td style="color: var(--muted);">${i + 1}</td>
+            <td><strong>${escapeHtml(u.username)}</strong></td>
+            <td><span class="rank-badge ${rankClass(u.rankLevel)}">${escapeHtml(u.rank)}</span></td>
+            <td style="color: var(--yellow); font-weight: 700;">${u.rankLevel}</td>
+          </tr>
+        `).join('');
+
+        // Панель управления — только от уровня 95
+        const canManage = currentUser && currentUser.rankLevel >= 95;
+        if (!canManage) {
+          manageBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--muted);">
+            ${currentUser ? 'Недостаточно прав (нужен уровень 95+)' : 'Войдите в аккаунт, чтобы управлять должностями'}
+          </td></tr>`;
+          return;
+        }
+
+        manageBody.innerHTML = allUsers.map((u, i) => {
+          // Можно назначать только ранги не выше своего
+          const allowed = RANKS.filter(r => r.level <= currentUser.rankLevel);
+          return `
+          <tr>
+            <td style="color: var(--muted);">${i + 1}</td>
+            <td><strong>${escapeHtml(u.username)}</strong></td>
+            <td>${escapeHtml(u.rank)}</td>
+            <td>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select id="sel-${u.id}" class="rank-select" style="min-width:180px; padding:7px 10px;">
+                  ${allowed.map(r => `<option value="${r.level}" ${r.level === u.rankLevel ? 'selected' : ''}>${r.level} — ${escapeHtml(r.name)}</option>`).join('')}
+                </select>
+                <button class="btn btn-sm btn-primary" onclick="applyRank(${u.id})">OK</button>
+              </div>
+            </td>
+          </tr>
+        `}).join('');
+      } catch (err) {
+        playersBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--red);">Ошибка загрузки</td></tr>`;
+      }
+    }
+
+    async function applyRank(userId) {
+      const sel = document.getElementById(`sel-${userId}`);
+      if (!sel) return;
+      try {
+        const res = await fetch('/api/set-user-rank', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, level: Number(sel.value) })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          await loadPlayers();
+        } else {
+          alert(data.error || 'Ошибка');
+        }
+      } catch {
+        alert('Сервер недоступен');
+      }
+    }
+
+    // Ждём, пока common.js загрузит currentUser
+    setTimeout(loadPlayers, 400);
+    // Перезагружаем после того, как пользователь точно определён
+    window.addEventListener('load', () => setTimeout(loadPlayers, 800));
+  </script>
   </script>
 </body>
 </html>

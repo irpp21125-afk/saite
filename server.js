@@ -366,10 +366,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/users' && req.method === 'GET') {
-    const user = getSessionUser(cookies[SESSION_COOKIE]);
-    if (!user || user.rank_level < 100) {
-      return sendJson(res, 403, { error: 'Доступ запрещён' });
-    }
+    // Публичная статистика: все игроки с их рангами (без чувствительных данных)
     const users = getAllUsers();
     return sendJson(res, 200, users.map(u => ({
       id: u.id,
@@ -377,6 +374,35 @@ async function handleApi(req, res, pathname) {
       rankLevel: u.rank_level,
       rank: rankName(u.rank_level),
     })));
+  }
+
+  if (pathname === '/api/set-user-rank' && req.method === 'POST') {
+    // Выдача ранга другим: доступно с уровня 95 (Руководитель) и выше
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < 95) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const targetId = Number(body.userId);
+    const level = Number(body.level);
+    
+    const rank = RANKS.find(r => r.level === level);
+    if (!rank) {
+      return sendJson(res, 400, { error: 'Неверный уровень должности.' });
+    }
+    
+    // Нельзя назначить ранг выше своего
+    if (level > user.rank_level) {
+      return sendJson(res, 403, { error: 'Нельзя назначить ранг выше собственного.' });
+    }
+    
+    const target = findUserById(targetId);
+    if (!target) {
+      return sendJson(res, 404, { error: 'Игрок не найден.' });
+    }
+    
+    updateUserRank(targetId, level);
+    return sendJson(res, 200, { ok: true, rank: rank.name });
   }
 
   if (pathname === '/api/set-rank' && req.method === 'POST') {

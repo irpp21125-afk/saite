@@ -140,6 +140,16 @@ img, svg { display: block; max-width: 100%; }
   background: rgba(255, 140, 26, 0.12);
   border-color: rgba(255, 140, 26, 0.45);
 }
+.rank-badge.rank-staff-top {
+  color: #ffe9a8;
+  background: linear-gradient(135deg, rgba(255, 201, 60, 0.2), rgba(255, 94, 58, 0.15));
+  border-color: rgba(255, 201, 60, 0.6);
+}
+.rank-badge.rank-staff-low {
+  color: #c8cdd8;
+  background: rgba(140, 160, 200, 0.1);
+  border-color: rgba(140, 160, 200, 0.3);
+}
 
 .rank-row {
   display: flex;
