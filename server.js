@@ -10,7 +10,6 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -20,42 +19,65 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 дней
 const FORUM_URL = 'https://whg130681.samp.date/index.php?forums';
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 
-// ---------------- База данных ----------------
-// Пытаемся использовать /data, если не получается — in-memory
-let db;
+// ---------------- Хранилище данных ----------------
+// Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
+
+let db = null;
+let jsonStore = null;
+const DATA_FILE = path.join(__dirname, 'data.json');
+
 try {
+  const { DatabaseSync } = require('node:sqlite');
   const DATA_DIR = path.join(__dirname, 'data');
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   db = new DatabaseSync(path.join(DATA_DIR, 'site.db'));
-} catch {
-  // На хостинге с ограничениями используем in-memory базу
-  db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      password_hash TEXT NOT NULL,
+      salt TEXT NOT NULL,
+      balance REAL NOT NULL DEFAULT 0,
+      rank_level INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    )
+  `);
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  console.log('✓ Используется SQLite');
+} catch (err) {
+  console.log('⚠ SQLite недоступен, использую JSON-хранилище');
+  // Fallback: JSON-файл. Если ФС только для чтения — работаем в памяти.
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      jsonStore = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    } else {
+      jsonStore = { users: [], sessions: [], nextId: 1 };
+      fs.writeFileSync(DATA_FILE, JSON.stringify(jsonStore, null, 2));
+    }
+    console.log('✓ Хранилище: data.json');
+  } catch (fileErr) {
+    console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
+    jsonStore = { users: [], sessions: [], nextId: 1 };
+  }
 }
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    password_hash TEXT NOT NULL,
-    salt TEXT NOT NULL,
-    balance REAL NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-  )
-`);
-// Миграция: колонка должности для существующих баз
-try {
-  db.exec('ALTER TABLE users ADD COLUMN rank_level INTEGER NOT NULL DEFAULT 0');
-} catch {
-  /* колонка уже есть */
+
+function saveJsonStore() {
+  if (jsonStore) {
+    try {
+      fs.writeFileSync(DATA_FILE, JSON.stringify(jsonStore, null, 2));
+    } catch {
+      /* read-only ФС — просто держим в памяти */
+    }
+  }
 }
-db.exec(`
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
-  )
-`);
-db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 
 // ---------------- Иерархия должностей ----------------
 // Список загружается из ranks.json. На сайте должности не показываются —
@@ -74,28 +96,118 @@ function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
+// Универсальные функции для работы с пользователями
+function findUserByUsername(username) {
+  if (db) {
+    return db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  }
+  return jsonStore.users.find(u => u.username.toLowerCase() === username.toLowerCase());
+}
+
+function findUserById(id) {
+  if (db) {
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  }
+  return jsonStore.users.find(u => u.id === Number(id));
+}
+
+function createUser(username, passwordHash, salt, rankLevel) {
+  if (db) {
+    const info = db
+      .prepare('INSERT INTO users (username, password_hash, salt, balance, rank_level, created_at) VALUES (?, ?, ?, 0, ?, ?)')
+      .run(username, passwordHash, salt, rankLevel, new Date().toISOString());
+    return Number(info.lastInsertRowid);
+  }
+  const id = jsonStore.nextId++;
+  jsonStore.users.push({
+    id,
+    username,
+    password_hash: passwordHash,
+    salt,
+    balance: 0,
+    rank_level: rankLevel,
+    created_at: new Date().toISOString()
+  });
+  saveJsonStore();
+  return id;
+}
+
+function updateUserRank(userId, rankLevel) {
+  if (db) {
+    db.prepare('UPDATE users SET rank_level = ? WHERE id = ?').run(rankLevel, userId);
+  } else {
+    const user = jsonStore.users.find(u => u.id === Number(userId));
+    if (user) {
+      user.rank_level = rankLevel;
+      saveJsonStore();
+    }
+  }
+}
+
+function getAllUsers() {
+  if (db) {
+    return db.prepare('SELECT id, username, rank_level FROM users ORDER BY id').all();
+  }
+  return jsonStore.users.map(u => ({ id: u.id, username: u.username, rank_level: u.rank_level }));
+}
+
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
-  db.prepare(
-    'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
-  ).run(token, userId, new Date(now).toISOString(), now + SESSION_TTL_MS);
+  const expires = now + SESSION_TTL_MS;
+  
+  if (db) {
+    db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run(token, userId, new Date(now).toISOString(), expires);
+  } else {
+    jsonStore.sessions.push({ token, user_id: userId, created_at: new Date(now).toISOString(), expires_at: expires });
+    saveJsonStore();
+  }
   return token;
 }
 
-function getSessionUser(token) {
+function getSessionByToken(token) {
   if (!token) return null;
-  const row = db.prepare(
-    `SELECT u.id, u.username, u.balance, u.created_at, u.rank_level, s.expires_at
-     FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token = ?`
-  ).get(token);
-  if (!row) return null;
-  if (Number(row.expires_at) < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  
+  let session;
+  if (db) {
+    session = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
+  } else {
+    session = jsonStore.sessions.find(s => s.token === token);
+  }
+  
+  if (!session) return null;
+  if (Number(session.expires_at) < Date.now()) {
+    deleteSession(token);
     return null;
   }
-  return row;
+  return session;
+}
+
+function getSessionUser(token) {
+  const session = getSessionByToken(token);
+  if (!session) return null;
+  
+  const user = findUserById(session.user_id);
+  if (!user) return null;
+  
+  return {
+    id: user.id,
+    username: user.username,
+    balance: user.balance,
+    created_at: user.created_at,
+    rank_level: user.rank_level,
+    expires_at: session.expires_at
+  };
+}
+
+function deleteSession(token) {
+  if (db) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  } else {
+    jsonStore.sessions = jsonStore.sessions.filter(s => s.token !== token);
+    saveJsonStore();
+  }
 }
 
 function sessionCookie(token, maxAgeSec) {
@@ -164,7 +276,12 @@ function rateLimited(req, max, windowMs) {
 setInterval(() => {
   const now = Date.now();
   for (const [ip, b] of rateBuckets) if (now > b.resetAt) rateBuckets.delete(ip);
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+  if (db) {
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+  } else if (jsonStore) {
+    jsonStore.sessions = jsonStore.sessions.filter(s => s.expires_at >= now);
+    saveJsonStore();
+  }
 }, 60 * 1000).unref();
 
 // ---------------- API ----------------
@@ -185,14 +302,12 @@ async function handleApi(req, res, pathname) {
     if (password.length < 6) {
       return sendJson(res, 400, { error: 'Пароль должен быть не короче 6 символов.' });
     }
-    if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
+    if (findUserByUsername(username)) {
       return sendJson(res, 409, { error: 'Такой никнейм уже занят.' });
     }
     const salt = crypto.randomBytes(16).toString('hex');
-    const info = db
-      .prepare('INSERT INTO users (username, password_hash, salt, balance, created_at) VALUES (?, ?, ?, 0, ?)')
-      .run(username, hashPassword(password, salt), new Date().toISOString());
-    const token = createSession(Number(info.lastInsertRowid));
+    const userId = createUser(username, hashPassword(password, salt), salt, 0);
+    const token = createSession(userId);
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000) });
   }
 
@@ -203,7 +318,7 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
-    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    const user = findUserByUsername(username);
     const expected = user ? Buffer.from(user.password_hash, 'hex') : null;
     const actual = user ? Buffer.from(hashPassword(password, user.salt), 'hex') : null;
     if (!user || !expected || expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
@@ -215,7 +330,7 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/logout' && req.method === 'POST') {
     const token = cookies[SESSION_COOKIE];
-    if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    if (token) deleteSession(token);
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
   }
 
@@ -255,7 +370,7 @@ async function handleApi(req, res, pathname) {
     if (!user || user.rank_level < 100) {
       return sendJson(res, 403, { error: 'Доступ запрещён' });
     }
-    const users = db.prepare('SELECT id, username, rank_level FROM users ORDER BY id').all();
+    const users = getAllUsers();
     return sendJson(res, 200, users.map(u => ({
       id: u.id,
       username: u.username,
@@ -278,12 +393,12 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 400, { error: 'Неверный уровень' });
     }
     
-    const target = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+    const target = findUserById(userId);
     if (!target) {
       return sendJson(res, 404, { error: 'Игрок не найден' });
     }
     
-    db.prepare('UPDATE users SET rank_level = ? WHERE id = ?').run(level, userId);
+    updateUserRank(userId, level);
     return sendJson(res, 200, { ok: true });
   }
 
