@@ -15,17 +15,22 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DATA_DIR = path.join(__dirname, 'data');
 const SESSION_COOKIE = 'sa_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 дней
 const FORUM_URL = 'https://whg130681.samp.date/index.php?forums';
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 
 // ---------------- База данных ----------------
-
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-
-const db = new DatabaseSync(path.join(DATA_DIR, 'site.db'));
+// Пытаемся использовать /data, если не получается — in-memory
+let db;
+try {
+  const DATA_DIR = path.join(__dirname, 'data');
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  db = new DatabaseSync(path.join(DATA_DIR, 'site.db'));
+} catch {
+  // На хостинге с ограничениями используем in-memory базу
+  db = new DatabaseSync(':memory:');
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -184,12 +189,9 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 409, { error: 'Такой никнейм уже занят.' });
     }
     const salt = crypto.randomBytes(16).toString('hex');
-    // Первый зарегистрированный пользователь получает права Основателя
-    const isFirstUser = !db.prepare('SELECT id FROM users LIMIT 1').get();
-    const rankLevel = isFirstUser ? 100 : 0;
     const info = db
-      .prepare('INSERT INTO users (username, password_hash, salt, balance, rank_level, created_at) VALUES (?, ?, ?, 0, ?, ?)')
-      .run(username, hashPassword(password, salt), rankLevel, new Date().toISOString());
+      .prepare('INSERT INTO users (username, password_hash, salt, balance, created_at) VALUES (?, ?, ?, 0, ?)')
+      .run(username, hashPassword(password, salt), new Date().toISOString());
     const token = createSession(Number(info.lastInsertRowid));
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000) });
   }
@@ -386,6 +388,11 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) sendJson(res, status, { error: message });
     else res.end();
   }
+});
+
+server.on('error', (err) => {
+  console.error('Ошибка сервера:', err.message);
+  process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
