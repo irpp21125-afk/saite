@@ -261,7 +261,7 @@ img, svg { display: block; max-width: 100%; }
 .hero {
   position: relative;
   overflow: hidden;
-  padding: 96px 0 120px;
+  padding: 96px 0 210px;
   background:
     radial-gradient(1100px 480px at 50% 118%, rgba(108, 184, 255, 0.22), transparent 62%),
     linear-gradient(180deg, #04070f 0%, #0a1428 38%, #12294c 66%, #1d4373 86%, #3a6ea3 100%);
@@ -306,7 +306,7 @@ img, svg { display: block; max-width: 100%; }
 /* Снегопад и заснеженные ёлки */
 .hero-tree {
   position: absolute;
-  bottom: -10px;
+  bottom: 24px;
   width: 250px;
   height: auto;
   pointer-events: none;
@@ -318,17 +318,19 @@ img, svg { display: block; max-width: 100%; }
 .hero-tree.right { right: -46px; transform: scaleX(-1); }
 
 /* Снежный сугроб у нижнего края hero */
-.hero::after {
-  content: '';
+.hero-drift {
   position: absolute;
-  left: -5%;
-  right: -5%;
-  bottom: -34px;
-  height: 120px;
-  border-radius: 50% 50% 0 0 / 70px 70px 0 0;
-  background: linear-gradient(180deg, rgba(234, 246, 255, 0.95), rgba(190, 220, 250, 0.75));
-  z-index: 1;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  width: 100%;
+  height: clamp(130px, 21vw, 250px);
+  object-fit: cover;
+  object-position: bottom center;
   pointer-events: none;
+  user-select: none;
+  z-index: 3;
+  filter: drop-shadow(0 -6px 22px rgba(160, 205, 255, 0.22));
 }
 
 .hero-content { position: relative; z-index: 2; text-align: center; }
@@ -891,8 +893,8 @@ body::after {
   .header-inner { flex-wrap: wrap; gap: 10px; }
   .nav { order: 3; width: 100%; margin-left: 0; justify-content: center; }
   .header-auth { margin-left: auto; }
-  .hero { padding: 64px 0 90px; }
-  .hero-tree { width: 130px; }
+  .hero { padding: 64px 0 170px; }
+  .hero-tree { width: 130px; bottom: 16px; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr; }
   .news-card { flex-direction: column; }
