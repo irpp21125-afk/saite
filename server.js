@@ -1,7 +1,7 @@
-'use strict';
+﻿'use strict';
 
 /**
- * Сайт сервера Black Russia (GTA).
+ * Сайт сервера RASEIU (GTA).
  * Статика из /public + API аутентификации (сессии в cookie, хэш пароля scrypt).
  * База — встроенный SQLite (node:sqlite), файл создаётся в /data.
  */

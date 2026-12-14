@@ -1,7 +1,7 @@
-{
-  "name": "black-russia-site",
+﻿{
+  "name": "raseiu-site",
   "version": "1.0.0",
-  "description": "Сайт сервера Black Russia (GTA): аккаунты, статистика, форум",
+  "description": "Сайт сервера RASEIU (GTA): аккаунты, статистика, форум",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
