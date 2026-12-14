@@ -284,13 +284,16 @@ img, svg { display: block; max-width: 100%; }
 /* Снегопад и заснеженные ёлки */
 .hero-tree {
   position: absolute;
-  bottom: -8px;
-  width: 240px;
+  bottom: -10px;
+  width: 250px;
+  height: auto;
   pointer-events: none;
-  opacity: 0.96;
+  user-select: none;
+  z-index: 2;
+  filter: drop-shadow(0 14px 34px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 26px rgba(150, 200, 255, 0.22));
 }
-.hero-tree.left { left: -34px; }
-.hero-tree.right { right: -34px; transform: scaleX(-1); }
+.hero-tree.left { left: -46px; }
+.hero-tree.right { right: -46px; transform: scaleX(-1); }
 
 /* Снежный сугроб у нижнего края hero */
 .hero::after {
