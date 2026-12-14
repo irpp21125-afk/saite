@@ -20,8 +20,26 @@ document.addEventListener('DOMContentLoaded', () => {
   try { initFooter(); } catch (e) { console.error('initFooter:', e); }
   try { highlightNav(); } catch (e) { console.error('highlightNav:', e); }
   try { initSnow(); } catch (e) { console.error('initSnow:', e); }
+  try { initActionDelegation(); } catch (e) { console.error('initActionDelegation:', e); }
   loadCurrentUser();
 });
+
+// ---------------- Делегирование действий (вместо inline onclick) ----------------
+
+function initActionDelegation() {
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    switch (el.dataset.action) {
+      case 'logout':
+        logout();
+        break;
+      case 'set-my-rank':
+        setMyRank();
+        break;
+    }
+  });
+}
 
 // ---------------- Зимний снегопад ----------------
 
@@ -184,7 +202,7 @@ function renderSidebarFooter() {
           <div class="sidebar-balance">${formatBalance(currentUser.balance)}</div>
         </div>
       </div>
-      <button class="sidebar-logout" onclick="logout()">🚪 Выйти</button>
+      <button class="sidebar-logout" data-action="logout">🚪 Выйти</button>
     `;
   } else {
     footer.innerHTML = `
@@ -379,7 +397,7 @@ function renderRankEditor(currentLevel) {
         <select id="my-rank-select" class="rank-select">
           ${RANKS.map(r => `<option value="${r.level}" ${r.level === currentLevel ? 'selected' : ''}>${r.level} — ${r.name}</option>`).join('')}
         </select>
-        <button class="btn btn-sm btn-primary" onclick="setMyRank()">Применить</button>
+        <button class="btn btn-sm btn-primary" data-action="set-my-rank">Применить</button>
       </div>
       <div id="rank-msg" class="rank-msg"></div>
     </div>

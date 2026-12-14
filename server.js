@@ -264,8 +264,57 @@ function deleteSession(token) {
   }
 }
 
-function sessionCookie(token, maxAgeSec) {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+function sessionCookie(token, maxAgeSec, secure = false) {
+  const parts = [
+    `${SESSION_COOKIE}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+// Запрос пришёл по HTTPS (в т.ч. за Cloudflare/reverse-proxy)?
+function isSecureRequest(req) {
+  const proto = req.headers['x-forwarded-proto'];
+  if (proto) return String(proto).toLowerCase().includes('https');
+  const cfVisitor = req.headers['cf-visitor'];
+  if (cfVisitor) return String(cfVisitor).includes('"https"');
+  return false;
+}
+
+// ---------------- Заголовки безопасности ----------------
+// CSP строже не получится без inline-скриптов/обработчиков — поэтому все скрипты
+// вынесены в /js/*.js, а inline onclick заменены на addEventListener.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'", // в HTML остаются inline-стили
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': CSP,
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
+function applySecurityHeaders(res) {
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!res.hasHeader(key)) res.setHeader(key, value);
+  }
 }
 
 // ---------------- Доска объявлений ----------------
@@ -520,7 +569,7 @@ async function handleApi(req, res, pathname) {
     const salt = crypto.randomBytes(16).toString('hex');
     const userId = createUser(username, hashPassword(password, salt), salt, 0);
     const token = createSession(userId);
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000) });
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) });
   }
 
   if (pathname === '/api/login' && req.method === 'POST') {
@@ -537,13 +586,13 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 401, { error: 'Неверный никнейм или пароль.' });
     }
     const token = createSession(user.id);
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000) });
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) });
   }
 
   if (pathname === '/api/logout' && req.method === 'POST') {
     const token = cookies[SESSION_COOKIE];
     if (token) deleteSession(token);
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0, isSecureRequest(req)) });
   }
 
   if (pathname === '/api/me' && req.method === 'GET') {
@@ -597,7 +646,15 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const targetId = Number(body.userId);
     const level = Number(body.level);
-    
+
+    // Строгая валидация: только целые числа (защита от мусора и инъекций)
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return sendJson(res, 400, { error: 'Некорректный идентификатор игрока.' });
+    }
+    if (!Number.isInteger(level)) {
+      return sendJson(res, 400, { error: 'Некорректный уровень должности.' });
+    }
+
     const rank = RANKS.find(r => r.level === level);
     if (!rank) {
       return sendJson(res, 400, { error: 'Неверный уровень должности.' });
@@ -625,6 +682,10 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const userId = Number(body.userId);
     const level = Number(body.level);
+
+    if (!Number.isInteger(userId) || userId <= 0 || !Number.isInteger(level)) {
+      return sendJson(res, 400, { error: 'Некорректные параметры' });
+    }
     
     const rank = RANKS.find(r => r.level === level);
     if (!rank) {
@@ -842,6 +903,7 @@ function serveStatic(req, res, pathname) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    applySecurityHeaders(res);
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     let pathname = url.pathname;
     try { pathname = decodeURIComponent(pathname); } catch { /* оставим как есть */ }

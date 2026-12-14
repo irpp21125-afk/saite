@@ -282,17 +282,6 @@
   </footer>
 
   <script src="/js/common.js"></script>
-  <script>
-    // Загрузка чистой статистики (без пользовательских данных)
-    fetch('/api/stats')
-      .then(r => r.json())
-      .then(data => {
-        document.getElementById('stat-online').textContent = data.online;
-        document.getElementById('stat-registered').textContent = data.registered;
-        document.getElementById('stat-peak').textContent = data.peak;
-        document.getElementById('stat-servers').textContent = `${data.serversOnline}/${data.serversTotal}`;
-      })
-      .catch(() => {});
-  </script>
+  <script src="/js/page-index.js"></script>
 </body>
 </html>
