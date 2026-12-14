@@ -92,6 +92,35 @@ try {
       updated_at TEXT
     )
   `);
+  // Торговая площадка
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS market_listings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      seller_name TEXT NOT NULL,
+      item_name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      price REAL NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      category TEXT NOT NULL DEFAULT 'Разное',
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS market_deals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      listing_id INTEGER NOT NULL,
+      seller_id INTEGER NOT NULL,
+      buyer_id INTEGER NOT NULL,
+      buyer_name TEXT NOT NULL,
+      item_name TEXT NOT NULL,
+      price REAL NOT NULL,
+      quantity INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   // Начальные записи серверов (если таблица пуста)
   const serverCount = db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c;
@@ -110,16 +139,14 @@ try {
       jsonStore = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     } else {
       jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
-      fs.writeFileSync(DATA_FILE, JSON.stringify(jsonStore, null, 2));
+      jsonStore.marketListings = [];
+      jsonStore.marketDeals = [];
     }
-    // Совместимость со старыми файлами
-    jsonStore.announcements ||= [];
-    jsonStore.gamePlayers ||= [];
-    jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
-    console.log('✓ Хранилище: data.json');
   } catch (fileErr) {
     console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
     jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
+    jsonStore.marketListings = [];
+    jsonStore.marketDeals = [];
   }
 }
 
@@ -449,6 +476,176 @@ function updateGameServer(id, { online, isOnline }) {
     srv.updated_at = now;
     saveJsonStore();
   }
+}
+
+// ---------------- Торговая площадка ----------------
+
+const MARKET_CATEGORIES = ['Транспорт', 'Оружие', 'Ресурсы', 'Недвижимость', 'Услуги', 'Разное'];
+
+function listMarketListings() {
+  if (db) {
+    return db.prepare(`
+      SELECT * FROM market_listings
+      WHERE status = 'active'
+      ORDER BY created_at DESC
+    `).all();
+  }
+  return (jsonStore.marketListings || [])
+    .filter((l) => l.status === 'active')
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+function getMarketListing(id) {
+  const lid = Number(id);
+  if (!Number.isInteger(lid) || lid <= 0) return null;
+  if (db) {
+    return db.prepare('SELECT * FROM market_listings WHERE id = ?').get(lid);
+  }
+  return (jsonStore.marketListings || []).find((l) => l.id === lid);
+}
+
+function createMarketListing({ sellerId, sellerName, itemName, description, price, quantity, category }) {
+  const now = new Date().toISOString();
+  const safeCategory = MARKET_CATEGORIES.includes(category) ? category : 'Разное';
+  const qty = Math.max(1, Math.min(999, Math.floor(Number(quantity) || 1)));
+  const pr = Math.max(0, Math.min(1_000_000_000, Number(price) || 0));
+
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO market_listings (seller_id, seller_name, item_name, description, price, quantity, category, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+    `).run(sellerId, sellerName, itemName, description, pr, qty, safeCategory, now, now);
+    return Number(info.lastInsertRowid);
+  }
+
+  const id = (jsonStore.nextMarketListingId = (jsonStore.nextMarketListingId || 1) + 1);
+  jsonStore.marketListings = jsonStore.marketListings || [];
+  jsonStore.marketListings.push({
+    id,
+    seller_id: sellerId,
+    seller_name: sellerName,
+    item_name: itemName,
+    description,
+    price: pr,
+    quantity: qty,
+    category: safeCategory,
+    status: 'active',
+    created_at: now,
+    updated_at: now,
+  });
+  saveJsonStore();
+  return id;
+}
+
+function deleteMarketListing(id, userId) {
+  const lid = Number(id);
+  if (!Number.isInteger(lid) || lid <= 0) return false;
+
+  if (db) {
+    const row = db.prepare('SELECT seller_id FROM market_listings WHERE id = ?').get(lid);
+    if (!row) return false;
+    if (Number(row.seller_id) !== Number(userId)) return false;
+    return db.prepare('UPDATE market_listings SET status = ? WHERE id = ?').run('removed', lid).changes > 0;
+  }
+
+  const item = (jsonStore.marketListings || []).find((l) => l.id === lid);
+  if (!item) return false;
+  if (Number(item.seller_id) !== Number(userId)) return false;
+  item.status = 'removed';
+  item.updated_at = new Date().toISOString();
+  saveJsonStore();
+  return true;
+}
+
+function buyMarketListing(listingId, buyer) {
+  const lid = Number(listingId);
+  if (!Number.isInteger(lid) || lid <= 0) return { error: 'Некорректный идентификатор товара.' };
+
+  if (db) {
+    const listing = db.prepare(`SELECT * FROM market_listings WHERE id = ? AND status = 'active'`).get(lid);
+    if (!listing) return { error: 'Товар не найден или уже продан.' };
+    if (Number(listing.seller_id) === Number(buyer.id)) {
+      return { error: 'Нельзя купить собственный товар.' };
+    }
+    const seller = findUserById(listing.seller_id);
+    if (!seller) return { error: 'Продавец не найден.' };
+    if (Number(buyer.balance) < Number(listing.price)) {
+      return { error: 'Недостаточно средств на балансе.' };
+    }
+
+    const now = new Date().toISOString();
+    db.prepare('UPDATE users SET balance = balance - ? WHERE id = ?').run(Number(listing.price), buyer.id);
+    db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(Number(listing.price), listing.seller_id);
+    db.prepare(`
+      INSERT INTO market_deals (listing_id, seller_id, buyer_id, buyer_name, item_name, price, quantity, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(lid, listing.seller_id, buyer.id, buyer.username, listing.item_name, Number(listing.price), Number(listing.quantity), now);
+    db.prepare(`UPDATE market_listings SET status = 'sold', updated_at = ? WHERE id = ?`).run(now, lid);
+
+    return {
+      ok: true,
+      item: listing.item_name,
+      price: Number(listing.price),
+      seller: listing.seller_name,
+      newBalance: Number(buyer.balance) - Number(listing.price),
+    };
+  }
+
+  const listings = jsonStore.marketListings || [];
+  const listing = listings.find((l) => l.id === lid && l.status === 'active');
+  if (!listing) return { error: 'Товар не найден или уже продан.' };
+  if (Number(listing.seller_id) === Number(buyer.id)) {
+    return { error: 'Нельзя купить собственный товар.' };
+  }
+  const seller = findUserById(listing.seller_id);
+  if (!seller) return { error: 'Продавец не найден.' };
+  if (Number(buyer.balance) < Number(listing.price)) {
+    return { error: 'Недостаточно средств на балансе.' };
+  }
+
+  const now = new Date().toISOString();
+  buyer.balance = Number(buyer.balance) - Number(listing.price);
+  seller.balance = Number(seller.balance) + Number(listing.price);
+  listing.status = 'sold';
+  listing.updated_at = now;
+
+  jsonStore.marketDeals = jsonStore.marketDeals || [];
+  jsonStore.marketDeals.push({
+    id: (jsonStore.nextMarketDealId = (jsonStore.nextMarketDealId || 1) + 1),
+    listing_id: lid,
+    seller_id: listing.seller_id,
+    buyer_id: buyer.id,
+    buyer_name: buyer.username,
+    item_name: listing.item_name,
+    price: Number(listing.price),
+    quantity: Number(listing.quantity),
+    created_at: now,
+  });
+  saveJsonStore();
+
+  return {
+    ok: true,
+    item: listing.item_name,
+    price: Number(listing.price),
+    seller: listing.seller_name,
+    newBalance: buyer.balance,
+  };
+}
+
+function listMyMarketDeals(userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return [];
+
+  if (db) {
+    return db.prepare(`
+      SELECT * FROM market_deals
+      WHERE buyer_id = ? OR seller_id = ?
+      ORDER BY created_at DESC
+    `).all(uid, uid);
+  }
+  return (jsonStore.marketDeals || [])
+    .filter((d) => Number(d.buyer_id) === uid || Number(d.seller_id) === uid)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 function parseCookies(req) {
@@ -797,6 +994,119 @@ async function handleApi(req, res, pathname) {
     }
   }
 
+  // ---------------- Торговая площадка ----------------
+
+  if (pathname === '/api/market/categories' && req.method === 'GET') {
+    return sendJson(res, 200, MARKET_CATEGORIES);
+  }
+
+  if (pathname === '/api/market/listings' && req.method === 'GET') {
+    return sendJson(res, 200, listMarketListings());
+  }
+
+  if (pathname === '/api/market/listings' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    if (rateLimited(req, 20, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+
+    const body = await readJsonBody(req);
+    const itemName = String(body.itemName || '').trim();
+    const description = String(body.description || '').trim();
+    const category = String(body.category || 'Разное').trim();
+    const price = Number(body.price);
+    const quantity = Number(body.quantity ?? 1);
+
+    if (itemName.length < 3 || itemName.length > 80) {
+      return sendJson(res, 400, { error: 'Название товара: от 3 до 80 символов.' });
+    }
+    if (description.length > 1000) {
+      return sendJson(res, 400, { error: 'Описание: не более 1000 символов.' });
+    }
+    if (!Number.isFinite(price) || price <= 0 || price > 1_000_000_000) {
+      return sendJson(res, 400, { error: 'Цена должна быть положительным числом.' });
+    }
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
+      return sendJson(res, 400, { error: 'Количество: от 1 до 999.' });
+    }
+    if (!MARKET_CATEGORIES.includes(category)) {
+      return sendJson(res, 400, { error: 'Неизвестная категория.' });
+    }
+
+    // Лимит активных объявлений на пользователя
+    const mine = listMarketListings().filter((l) => Number(l.seller_id) === Number(user.id));
+    if (mine.length >= 20) {
+      return sendJson(res, 400, { error: 'Максимум 20 активных объявлений на игрока.' });
+    }
+
+    const id = createMarketListing({
+      sellerId: user.id,
+      sellerName: user.username,
+      itemName,
+      description,
+      price,
+      quantity,
+      category,
+    });
+    return sendJson(res, 200, { ok: true, id });
+  }
+
+  const marketMatch = pathname.match(/^\/api\/market\/listings\/(\d+)$/);
+  if (marketMatch) {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    const id = Number(marketMatch[1]);
+
+    // IDOR: удалить объявление может только его владелец (проверка внутри deleteMarketListing)
+    if (req.method === 'DELETE') {
+      const listing = getMarketListing(id);
+      if (!listing) return sendJson(res, 404, { error: 'Объявление не найдено.' });
+      if (Number(listing.seller_id) !== Number(user.id)) {
+        return sendJson(res, 403, { error: 'Это не ваше объявление.' });
+      }
+      const ok = deleteMarketListing(id, user.id);
+      if (!ok) return sendJson(res, 404, { error: 'Объявление не найдено.' });
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  if (pathname === '/api/market/buy' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    if (rateLimited(req, 20, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const listingId = Number(body.listingId);
+    if (!Number.isInteger(listingId) || listingId <= 0) {
+      return sendJson(res, 400, { error: 'Некорректный идентификатор товара.' });
+    }
+
+    // Перечитываем пользователя, чтобы баланс был актуальным
+    const fresh = getSessionUser(cookies[SESSION_COOKIE]);
+    const result = buyMarketListing(listingId, fresh);
+    if (result.error) {
+      return sendJson(res, 400, { error: result.error });
+    }
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/market/my' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) {
+      return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    const mine = listMarketListings().filter((l) => Number(l.seller_id) === Number(user.id));
+    return sendJson(res, 200, { listings: mine, deals: listMyMarketDeals(user.id) });
+  }
+
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
 
   if (pathname === '/api/game/players' && req.method === 'GET') {
@@ -857,6 +1167,7 @@ const PAGES = {
   '/login': 'login.html',
   '/register': 'register.html',
   '/account': 'account.html',
+  '/market': 'market.html',
   '/stats': 'stats.html',
   '/admin': 'admin.html',
   '/announcements': 'announcements.html',

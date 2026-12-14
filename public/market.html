@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Торговая площадка — RASEIU</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div><span class="logo-text">RASEIU</span></div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/market">Торговля</a>
+        <a href="/announcements">Объявления</a>
+        <a href="/stats">Статистика</a>
+        <a href="/game">Сервер</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <h1>Торговая <span>площадка</span></h1>
+        <p>Покупай и продавай внутриигровые товары за рубли на балансе аккаунта</p>
+      </div>
+
+      <div style="padding-bottom: 40px;">
+        <!-- Форма создания объявления -->
+        <div id="market-create-box" style="display: none;">
+          <div class="panel" style="margin-bottom: 18px;">
+            <h3 id="market-form-title">➕ Новое объявление</h3>
+            <div class="grid grid-2" style="gap: 14px;">
+              <div class="field">
+                <label for="mk-name">Название товара</label>
+                <input type="text" id="mk-name" maxlength="80" placeholder="Например:跑车 Bullet">
+              </div>
+              <div class="field">
+                <label for="mk-category">Категория</label>
+                <select id="mk-category" class="rank-select"></select>
+              </div>
+              <div class="field">
+                <label for="mk-price">Цена за штуку, ₽</label>
+                <input type="number" id="mk-price" min="1" step="1" placeholder="1000">
+              </div>
+              <div class="field">
+                <label for="mk-qty">Количество</label>
+                <input type="number" id="mk-qty" min="1" max="999" step="1" placeholder="1">
+              </div>
+            </div>
+            <div class="field">
+              <label for="mk-desc">Описание</label>
+              <textarea id="mk-desc" rows="3" maxlength="1000" placeholder="Состояние, комплектация, способ передачи..."
+                style="width:100%; padding:12px 14px; background: var(--bg-2); border:1px solid var(--border); border-radius:10px; color: var(--text); font-size:15px; font-family:inherit; resize:vertical;"></textarea>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="mk-save">Опубликовать</button>
+              <button class="btn btn-ghost" id="mk-cancel" style="display:none;">Отмена</button>
+            </div>
+            <div id="mk-msg" style="font-size:13px; margin-top:12px;"></div>
+          </div>
+        </div>
+
+        <div id="market-create-btn-box" style="display: none; margin-bottom: 18px;">
+          <button class="btn btn-primary" id="mk-create">➕ Продать товар</button>
+        </div>
+
+        <!-- Список товаров -->
+        <div id="market-list">
+          <div class="empty"><div class="big">⏳</div><h3>Загрузка...</h3></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <span>© <span id="footer-year">2026</span> RASEIU. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/page-market.js"></script>
+</body>
+</html>

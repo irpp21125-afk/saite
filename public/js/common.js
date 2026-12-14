@@ -164,6 +164,7 @@ function renderSidebarNav() {
   const items = [
     { group: 'Сообщество' },
     { href: '/game', icon: '🎮', label: 'Игровой сервер' },
+    { href: '/market', icon: '🛒', label: 'Торговая площадка' },
     { group: 'Аккаунт' },
     { href: '/account', icon: '👤', label: 'Личный кабинет' },
   ];

@@ -879,6 +879,33 @@ body::after {
   .hero-baubles { width: 92%; opacity: 0.4; top: -14px; }
 }
 
+/* ---------------- Торговая площадка ---------------- */
+
+.market-card { display: flex; flex-direction: column; gap: 8px; }
+.market-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.market-cat {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(108, 184, 255, 0.14);
+  border: 1px solid rgba(108, 184, 255, 0.4);
+  color: var(--accent);
+}
+.market-qty { font-size: 12.5px; color: var(--muted); font-weight: 700; }
+.market-name { font-size: 16px; line-height: 1.25; }
+.market-desc { color: var(--muted); font-size: 13px; flex: 1; min-height: 38px; }
+.market-price {
+  font-family: var(--font-head);
+  font-size: 22px;
+  color: var(--yellow);
+  line-height: 1.1;
+}
+.market-seller { font-size: 12.5px; color: var(--muted); }
+.market-date { font-size: 11.5px; color: #5b6478; margin-bottom: 4px; }
+
 /* ---------------- Адаптивность ---------------- */
 
 @media (max-width: 960px) {
