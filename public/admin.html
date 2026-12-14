@@ -47,7 +47,7 @@
     <div class="container">
       <div class="page-head">
         <h1>Админ-панель</h1>
-        <p>Управление должностями игроков</p>
+        <p>Управление привилегиями и должностями игроков</p>
       </div>
 
       <div id="admin-content" style="padding-bottom: 40px;">
@@ -70,21 +70,23 @@
 
   <script src="/js/common.js"></script>
   <script>
-    // Загрузка списка пользователей и должностей
+    // Управление привилегиями: доступно от Руководителя (95) и выше
+    const PRIVILEGE_MIN_LEVEL = 95;
+
     async function loadAdminPanel() {
       const container = document.getElementById('admin-content');
-      
+
       if (!currentUser) {
         window.location.replace('/login?redirect=/admin');
         return;
       }
 
-      if (currentUser.rankLevel < 100) {
+      if (currentUser.rankLevel < PRIVILEGE_MIN_LEVEL) {
         container.innerHTML = `
           <div class="empty">
             <div class="big">🔒</div>
             <h3>Доступ запрещён</h3>
-            <p>Только Основатель (уровень 100) может управлять должностями.</p>
+            <p>Управление привилегиями доступно от Руководителя (уровень 95) и выше.</p>
           </div>
         `;
         return;
@@ -95,38 +97,65 @@
           fetch('/api/users'),
           fetch('/api/ranks-list')
         ]);
-        
+
         const users = await usersRes.json();
         const ranks = await ranksRes.json();
 
+        // Можно назначать только ранги не выше своего
+        const allowedRanks = ranks.filter(r => r.level < currentUser.rankLevel);
+
         container.innerHTML = `
+          <!-- Блок списка игроков -->
           <div class="panel">
             <h3>📋 Список игроков</h3>
             <table class="table">
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th style="width:60px;">ID</th>
                   <th>Никнейм</th>
                   <th>Текущая должность</th>
-                  <th>Назначить</th>
+                  <th style="width:90px;">Уровень</th>
                 </tr>
               </thead>
               <tbody>
                 ${users.map(u => `
                   <tr>
-                    <td>${u.id}</td>
+                    <td style="color: var(--muted);">${u.id}</td>
                     <td><strong>${escapeHtml(u.username)}</strong></td>
                     <td>${escapeHtml(u.rank)}</td>
-                    <td>
-                      <select id="rank-${u.id}" style="padding: 6px 10px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 13px;">
-                        ${ranks.map(r => `<option value="${r.level}" ${r.level === u.rankLevel ? 'selected' : ''}>${r.level} — ${escapeHtml(r.name)}</option>`).join('')}
-                      </select>
-                      <button class="btn btn-sm btn-primary" style="margin-left: 8px;" onclick="setRank(${u.id})">Назначить</button>
-                    </td>
+                    <td style="color: var(--yellow); font-weight: 700;">${u.rankLevel}</td>
                   </tr>
                 `).join('')}
               </tbody>
             </table>
+          </div>
+
+          <!-- Блок управления привилегиями -->
+          <div class="panel" style="margin-top: 18px;">
+            <h3>🛡️ Управление привилегиями</h3>
+            <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+              Выберите игрока и назначьте ему должность. Нельзя выдать ранг равный или выше собственного.
+            </p>
+
+            <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+              <div class="field" style="flex: 1; min-width: 200px; margin-bottom: 0;">
+                <label for="priv-user">Игрок</label>
+                <select id="priv-user" class="rank-select" style="width: 100%;">
+                  ${users.map(u => `<option value="${u.id}">${escapeHtml(u.username)} — ${escapeHtml(u.rank)}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="field" style="flex: 1; min-width: 220px; margin-bottom: 0;">
+                <label for="priv-rank">Должность</label>
+                <select id="priv-rank" class="rank-select" style="width: 100%;">
+                  ${allowedRanks.map(r => `<option value="${r.level}">${r.level} — ${escapeHtml(r.name)}</option>`).join('')}
+                </select>
+              </div>
+
+              <button class="btn btn-primary" onclick="assignPrivilege()">Выдать</button>
+            </div>
+
+            <div id="priv-msg" style="font-size: 13px; margin-top: 12px;"></div>
           </div>
         `;
       } catch (err) {
@@ -140,27 +169,40 @@
       }
     }
 
-    async function setRank(userId) {
-      const select = document.getElementById(`rank-${userId}`);
-      const level = parseInt(select.value);
-      
+    async function assignPrivilege() {
+      const msg = document.getElementById('priv-msg');
+      const userId = Number(document.getElementById('priv-user').value);
+      const level = Number(document.getElementById('priv-rank').value);
+
+      if (!userId || !level) {
+        msg.textContent = 'Выберите игрока и должность';
+        msg.style.color = 'var(--red)';
+        return;
+      }
+
+      msg.textContent = 'Сохранение...';
+      msg.style.color = 'var(--muted)';
+
       try {
-        const res = await fetch('/api/set-rank', {
+        const res = await fetch('/api/set-user-rank', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ userId, level })
         });
-        
+
         const data = await res.json();
-        
+
         if (res.ok) {
-          alert('Должность назначена');
-          loadAdminPanel();
+          msg.textContent = `Готово: назначено «${data.rank}»`;
+          msg.style.color = 'var(--green)';
+          setTimeout(loadAdminPanel, 800);
         } else {
-          alert(data.error || 'Ошибка');
+          msg.textContent = data.error || 'Ошибка';
+          msg.style.color = 'var(--red)';
         }
-      } catch (err) {
-        alert('Ошибка соединения');
+      } catch {
+        msg.textContent = 'Сервер недоступен';
+        msg.style.color = 'var(--red)';
       }
     }
 

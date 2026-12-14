@@ -76,56 +76,6 @@
           </table>
         </div>
 
-        <div class="panel">
-          <h3>🔌 Подключение сайта к SA-MP</h3>
-          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 14px;">
-            Сайт готов принимать данные от игрового сервера. Настройте ключ
-            <code style="color: var(--yellow);">GAME_API_KEY</code> в переменных окружения
-            и отправляйте запросы с этим ключом.
-          </p>
-
-          <div style="font-size:13px; font-weight:700; color:var(--yellow); margin: 16px 0 8px;">
-            1. Передача данных игрока
-          </div>
-          <div class="code-block">POST /api/game/player
-Header: X-Game-Key: &lt;GAME_API_KEY&gt;
-Content-Type: application/json
-
-{
-  "nickname": "Nick_Name",
-  "level": 5,
-  "money": 15000,
-  "hoursPlayed": 42.5,
-  "kills": 120,
-  "deaths": 30,
-  "faction": "LSPD"
-}</div>
-
-          <div style="font-size:13px; font-weight:700; color:var(--yellow); margin: 16px 0 8px;">
-            2. Обновление статуса сервера
-          </div>
-          <div class="code-block">POST /api/game/server-status
-Header: X-Game-Key: &lt;GAME_API_KEY&gt;
-Content-Type: application/json
-
-{
-  "serverId": 1,
-  "online": 128,
-  "isOnline": true
-}</div>
-
-          <div style="font-size:13px; font-weight:700; color:var(--yellow); margin: 16px 0 8px;">
-            3. Публичное чтение (без ключа)
-          </div>
-          <div class="code-block">GET /api/game/players
-GET /api/game/servers</div>
-
-          <p style="color: var(--muted); font-size: 12.5px; margin-top: 16px;">
-            Пример из Pawn (плагин HTTP / samp-http): отправляйте JSON на
-            <code style="color: var(--yellow);">http://ваш-сайт/api/game/player</code>
-            с заголовком <code style="color: var(--yellow);">X-Game-Key</code>.
-          </p>
-        </div>
       </div>
     </div>
   </main>
