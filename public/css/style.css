@@ -1,23 +1,23 @@
 /* ============================================================
-   San Andreas Multiplayer — тема в стиле GTA San Andreas
-   Закатный оранжевый + тёмный фон + пальмы
+   Зимняя (новогодняя) тема: морозный синий, лёд, снегопад
    ============================================================ */
 
 :root {
-  --bg: #0b0e16;
-  --bg-2: #10141f;
-  --panel: #151a27;
-  --panel-2: #1b2130;
-  --border: #242c3d;
-  --text: #e9e7e2;
-  --muted: #8d95a6;
-  --accent: #ff8c1a;
-  --accent-2: #ff5e3a;
-  --yellow: #ffc93c;
-  --green: #46d67c;
-  --red: #ff5c5c;
+  --bg: #060b16;
+  --bg-2: #0a1222;
+  --panel: #101a2c;
+  --panel-2: #16233a;
+  --border: #22334c;
+  --text: #eaf2ff;
+  --muted: #8fa3c0;
+  --accent: #6cb8ff;
+  --accent-2: #8f7bff;
+  --yellow: #c9ecff;
+  --green: #4fd6a8;
+  --red: #ff6b7a;
+  --ice: #eaf6ff;
   --radius: 14px;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow: 0 10px 30px rgba(2, 8, 24, 0.45);
   --font-head: 'Arial Black', 'Segoe UI', Impact, sans-serif;
 }
 
@@ -25,7 +25,10 @@
 html { scroll-behavior: smooth; }
 
 body {
-  background: var(--bg);
+  background:
+    radial-gradient(900px 520px at 12% -10%, rgba(108, 184, 255, 0.16), transparent 62%),
+    radial-gradient(800px 460px at 88% 4%, rgba(143, 123, 255, 0.14), transparent 60%),
+    var(--bg);
   color: var(--text);
   font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
   line-height: 1.55;
@@ -46,9 +49,35 @@ img, svg { display: block; max-width: 100%; }
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(11, 14, 22, 0.88);
-  backdrop-filter: blur(10px);
+  background: rgba(6, 11, 22, 0.86);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(234, 246, 255, 0.06) inset;
+}
+
+/* Гирлянда огоньков по нижней кромке шапки */
+.site-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 3px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(108, 184, 255, 0) 0 6px,
+    rgba(108, 184, 255, 0.85) 6px 10px,
+    rgba(143, 123, 255, 0) 10px 16px,
+    rgba(143, 123, 255, 0.85) 16px 20px,
+    rgba(201, 236, 255, 0) 20px 26px,
+    rgba(201, 236, 255, 0.9) 26px 30px
+  );
+  opacity: 0.55;
+  animation: garland 3.2s linear infinite;
+}
+
+@keyframes garland {
+  to { background-position: 30px 0; }
 }
 
 .header-inner {
@@ -61,13 +90,15 @@ img, svg { display: block; max-width: 100%; }
 
 .logo { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .logo-mark { width: 40px; height: 40px; }
+.logo-mark,
+.sidebar-brand svg { filter: hue-rotate(168deg) saturate(1.05) brightness(1.05); }
 .logo-text {
   display: block;
   font-family: var(--font-head);
   font-size: 17px;
   letter-spacing: 1px;
   line-height: 1.1;
-  background: linear-gradient(90deg, var(--yellow), var(--accent-2));
+  background: linear-gradient(90deg, #eaf6ff, var(--accent) 55%, var(--accent-2));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -90,7 +121,7 @@ img, svg { display: block; max-width: 100%; }
   white-space: nowrap;
 }
 .nav a:hover { background: var(--panel-2); color: var(--yellow); }
-.nav a.active { color: var(--accent); background: rgba(255, 140, 26, 0.08); }
+.nav a.active { color: var(--accent); background: rgba(108, 184, 255, 0.12); }
 .nav .ext { font-size: 11px; opacity: 0.75; margin-left: 3px; }
 
 .header-auth { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
@@ -117,7 +148,7 @@ img, svg { display: block; max-width: 100%; }
   display: grid;
   place-items: center;
   font-weight: 800;
-  color: #201409;
+  color: #06121f;
   font-size: 15px;
   flex-shrink: 0;
 }
@@ -136,14 +167,14 @@ img, svg { display: block; max-width: 100%; }
   color: var(--muted);
 }
 .rank-badge.rank-staff {
-  color: #ffd9a8;
-  background: rgba(255, 140, 26, 0.12);
-  border-color: rgba(255, 140, 26, 0.45);
+  color: #d9f0ff;
+  background: rgba(108, 184, 255, 0.14);
+  border-color: rgba(108, 184, 255, 0.5);
 }
 .rank-badge.rank-staff-top {
-  color: #ffe9a8;
-  background: linear-gradient(135deg, rgba(255, 201, 60, 0.2), rgba(255, 94, 58, 0.15));
-  border-color: rgba(255, 201, 60, 0.6);
+  color: #eaf6ff;
+  background: linear-gradient(135deg, rgba(143, 123, 255, 0.28), rgba(108, 184, 255, 0.22));
+  border-color: rgba(201, 236, 255, 0.55);
 }
 .rank-badge.rank-staff-low {
   color: #c8cdd8;
@@ -210,13 +241,13 @@ img, svg { display: block; max-width: 100%; }
   text-align: center;
 }
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #201409;
-  box-shadow: 0 6px 18px rgba(255, 110, 40, 0.35);
+  background: linear-gradient(135deg, #5fb4ff, #8f7bff);
+  color: #06121f;
+  box-shadow: 0 6px 20px rgba(95, 170, 255, 0.35);
 }
-.btn-primary:hover { transform: translateY(-1px); filter: brightness(1.08); color: #201409; }
+.btn-primary:hover { transform: translateY(-1px); filter: brightness(1.1); color: #06121f; }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
-.btn-outline { border-color: rgba(255, 255, 255, 0.25); color: var(--text); background: rgba(0, 0, 0, 0.2); }
+.btn-outline { border-color: rgba(234, 246, 255, 0.3); color: var(--text); background: rgba(6, 18, 34, 0.35); }
 .btn-outline:hover { border-color: var(--accent); color: var(--yellow); }
 .btn-ghost { background: var(--panel); border-color: var(--border); color: var(--text); }
 .btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
@@ -232,10 +263,11 @@ img, svg { display: block; max-width: 100%; }
   overflow: hidden;
   padding: 96px 0 120px;
   background:
-    radial-gradient(1100px 480px at 50% 118%, rgba(255, 140, 26, 0.28), transparent 62%),
-    linear-gradient(180deg, #0c1020 0%, #1d1438 42%, #4c1e40 68%, #8a3327 87%, #c65a2a 100%);
+    radial-gradient(1100px 480px at 50% 118%, rgba(108, 184, 255, 0.22), transparent 62%),
+    linear-gradient(180deg, #04070f 0%, #0a1428 38%, #12294c 66%, #1d4373 86%, #3a6ea3 100%);
 }
 
+/* Луна вместо солнца */
 .hero-sun {
   position: absolute;
   left: 50%;
@@ -244,33 +276,48 @@ img, svg { display: block; max-width: 100%; }
   width: 240px;
   height: 240px;
   border-radius: 50%;
-  background: radial-gradient(circle, #ffd76a 0%, #ff9d3c 52%, rgba(255, 120, 40, 0) 72%);
+  background: radial-gradient(circle, #f2faff 0%, #cfe6ff 44%, rgba(150, 200, 255, 0) 72%);
   filter: blur(2px);
-  opacity: 0.9;
+  opacity: 0.75;
 }
 
-.hero-palm {
+/* Снегопад и заснеженные ёлки */
+.hero-tree {
   position: absolute;
   bottom: -8px;
   width: 240px;
   pointer-events: none;
   opacity: 0.96;
 }
-.hero-palm.left { left: -34px; }
-.hero-palm.right { right: -34px; transform: scaleX(-1); }
+.hero-tree.left { left: -34px; }
+.hero-tree.right { right: -34px; transform: scaleX(-1); }
+
+/* Снежный сугроб у нижнего края hero */
+.hero::after {
+  content: '';
+  position: absolute;
+  left: -5%;
+  right: -5%;
+  bottom: -34px;
+  height: 120px;
+  border-radius: 50% 50% 0 0 / 70px 70px 0 0;
+  background: linear-gradient(180deg, rgba(234, 246, 255, 0.95), rgba(190, 220, 250, 0.75));
+  z-index: 1;
+  pointer-events: none;
+}
 
 .hero-content { position: relative; z-index: 2; text-align: center; }
 
 .hero-tag {
   display: inline-block;
   padding: 6px 18px;
-  border: 1px solid rgba(255, 201, 60, 0.55);
+  border: 1px solid rgba(201, 236, 255, 0.5);
   border-radius: 999px;
   color: var(--yellow);
   font-size: 11.5px;
   letter-spacing: 2.5px;
   text-transform: uppercase;
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(4, 10, 22, 0.35);
 }
 
 .hero h1 {
@@ -279,24 +326,24 @@ img, svg { display: block; max-width: 100%; }
   letter-spacing: 3px;
   line-height: 1.02;
   margin: 20px 0 12px;
-  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 62%, #ff5e3a 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #d8ecff 55%, #7fb7ff 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 10px 30px rgba(255, 120, 40, 0.3));
+  filter: drop-shadow(0 10px 30px rgba(120, 180, 255, 0.35));
 }
 
 .hero .lead {
   max-width: 660px;
   margin: 0 auto 30px;
-  color: #f6ecdf;
+  color: #e6f1ff;
   font-size: 17px;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
 }
 
 .hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
 
-.hero-note { margin-top: 20px; font-size: 13px; color: #ffd9a8; opacity: 0.9; }
+.hero-note { margin-top: 20px; font-size: 13px; color: #d9ecff; opacity: 0.9; }
 
 /* ---------------- Секции ---------------- */
 
@@ -328,7 +375,7 @@ img, svg { display: block; max-width: 100%; }
   padding: 22px;
   transition: border-color 0.18s, transform 0.18s;
 }
-.card:hover { border-color: rgba(255, 140, 26, 0.45); transform: translateY(-2px); }
+.card:hover { border-color: rgba(108, 184, 255, 0.5); transform: translateY(-2px); }
 
 .card-icon {
   width: 48px;
@@ -337,8 +384,8 @@ img, svg { display: block; max-width: 100%; }
   display: grid;
   place-items: center;
   font-size: 23px;
-  background: linear-gradient(135deg, rgba(255, 140, 26, 0.18), rgba(255, 94, 58, 0.1));
-  border: 1px solid rgba(255, 140, 26, 0.3);
+  background: linear-gradient(135deg, rgba(108, 184, 255, 0.2), rgba(143, 123, 255, 0.12));
+  border: 1px solid rgba(108, 184, 255, 0.35);
   margin-bottom: 14px;
 }
 .card h3 { font-size: 16px; margin-bottom: 6px; }
@@ -358,9 +405,9 @@ img, svg { display: block; max-width: 100%; }
   border-radius: 999px;
   white-space: nowrap;
 }
-.status.off { background: rgba(255, 92, 92, 0.1); color: var(--red); border: 1px solid rgba(255, 92, 92, 0.35); }
-.status.soon { background: rgba(255, 201, 60, 0.1); color: var(--yellow); border: 1px solid rgba(255, 201, 60, 0.35); }
-.status.on { background: rgba(70, 214, 124, 0.1); color: var(--green); border: 1px solid rgba(70, 214, 124, 0.35); }
+.status.off { background: rgba(255, 107, 122, 0.12); color: var(--red); border: 1px solid rgba(255, 107, 122, 0.4); }
+.status.soon { background: rgba(201, 236, 255, 0.12); color: var(--yellow); border: 1px solid rgba(201, 236, 255, 0.4); }
+.status.on { background: rgba(79, 214, 168, 0.12); color: var(--green); border: 1px solid rgba(79, 214, 168, 0.4); }
 
 /* Полоса статистики */
 .stats-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
@@ -439,7 +486,7 @@ img, svg { display: block; max-width: 100%; }
 .field input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(255, 140, 26, 0.15);
+  box-shadow: 0 0 0 3px rgba(108, 184, 255, 0.2);
 }
 .field .hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
 
@@ -510,7 +557,7 @@ img, svg { display: block; max-width: 100%; }
   left: 0;
   bottom: 0;
   width: 232px;
-  background: linear-gradient(180deg, #0e1220 0%, #0b0e16 100%);
+  background: linear-gradient(180deg, #0a1424 0%, #060b16 100%);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -566,8 +613,8 @@ img, svg { display: block; max-width: 100%; }
 .sidebar-link .ico { font-size: 15px; width: 18px; text-align: center; flex-shrink: 0; }
 .sidebar-link:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
 .sidebar-link.active {
-  background: linear-gradient(90deg, rgba(255, 140, 26, 0.18), rgba(255, 140, 26, 0.04));
-  color: #ffc98a;
+  background: linear-gradient(90deg, rgba(108, 184, 255, 0.2), rgba(108, 184, 255, 0.04));
+  color: #cfe9ff;
 }
 .sidebar-link.active::before {
   content: '';
@@ -683,7 +730,7 @@ img, svg { display: block; max-width: 100%; }
   padding: 20px 22px;
   margin-bottom: 14px;
 }
-.ann-item.pinned { border-color: rgba(255, 201, 60, 0.45); background: linear-gradient(180deg, rgba(255, 201, 60, 0.05), var(--panel)); }
+.ann-item.pinned { border-color: rgba(201, 236, 255, 0.5); background: linear-gradient(180deg, rgba(201, 236, 255, 0.06), var(--panel)); }
 .ann-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .ann-title { font-size: 16.5px; font-weight: 700; }
 .ann-pin {
@@ -691,9 +738,9 @@ img, svg { display: block; max-width: 100%; }
   font-weight: 700;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(255, 201, 60, 0.15);
+  background: rgba(201, 236, 255, 0.15);
   color: var(--yellow);
-  border: 1px solid rgba(255, 201, 60, 0.4);
+  border: 1px solid rgba(201, 236, 255, 0.4);
 }
 .ann-meta { margin-left: auto; color: var(--muted); font-size: 12px; }
 .ann-body { color: #c4cad6; font-size: 14px; white-space: pre-wrap; }
@@ -753,6 +800,52 @@ img, svg { display: block; max-width: 100%; }
   gap: 8px;
 }
 
+/* ---------------- Снегопад (новогодняя атмосфера) ---------------- */
+
+/* Слой со снегом поверх всей страницы, клики проходят насквозь */
+.snow-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.snow-layer .flake {
+  position: absolute;
+  top: -10vh;
+  color: #ffffff;
+  opacity: 0.75;
+  text-shadow: 0 0 6px rgba(190, 225, 255, 0.8);
+  will-change: transform;
+  animation-name: snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes snow-fall {
+  0%   { transform: translate3d(0, -12vh, 0) rotate(0deg); }
+  100% { transform: translate3d(var(--drift, 20px), 112vh, 0) rotate(360deg); }
+}
+
+/* Мягкая «изморозь» по краям экрана */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(200, 230, 255, 0.07), transparent 22%),
+    radial-gradient(120% 80% at 50% 120%, rgba(120, 175, 235, 0.12), transparent 60%);
+}
+
+/* Отключение анимаций для тех, кто их не любит */
+@media (prefers-reduced-motion: reduce) {
+  .snow-layer { display: none; }
+  .site-header::after { animation: none; }
+}
+
 /* ---------------- Адаптивность ---------------- */
 
 @media (max-width: 960px) {
@@ -768,7 +861,7 @@ img, svg { display: block; max-width: 100%; }
   .nav { order: 3; width: 100%; margin-left: 0; justify-content: center; }
   .header-auth { margin-left: auto; }
   .hero { padding: 64px 0 90px; }
-  .hero-palm { width: 150px; opacity: 0.7; }
+  .hero-tree { width: 150px; opacity: 0.7; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr; }
   .news-card { flex-direction: column; }

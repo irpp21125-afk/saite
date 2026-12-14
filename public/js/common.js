@@ -19,8 +19,45 @@ document.addEventListener('DOMContentLoaded', () => {
   try { initHeader(); } catch (e) { console.error('initHeader:', e); }
   try { initFooter(); } catch (e) { console.error('initFooter:', e); }
   try { highlightNav(); } catch (e) { console.error('highlightNav:', e); }
+  try { initSnow(); } catch (e) { console.error('initSnow:', e); }
   loadCurrentUser();
 });
+
+// ---------------- Зимний снегопад ----------------
+
+const SNOW_FLAKES = ['❄', '❅', '❆', '•'];
+
+function initSnow() {
+  if (document.getElementById('snow-layer')) return;
+  // Уважаем системную настройку «меньше движения»
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  const layer = document.createElement('div');
+  layer.className = 'snow-layer';
+  layer.id = 'snow-layer';
+  layer.setAttribute('aria-hidden', 'true');
+
+  const count = window.innerWidth < 700 ? 22 : 45;
+  const frag = document.createDocumentFragment();
+
+  for (let i = 0; i < count; i++) {
+    const flake = document.createElement('span');
+    flake.className = 'flake';
+    flake.textContent = SNOW_FLAKES[Math.floor(Math.random() * SNOW_FLAKES.length)];
+    const size = 6 + Math.random() * 14;
+    const duration = 9 + Math.random() * 14;
+    flake.style.left = `${Math.random() * 100}%`;
+    flake.style.fontSize = `${size}px`;
+    flake.style.opacity = String(0.35 + Math.random() * 0.5);
+    flake.style.animationDuration = `${duration}s`;
+    flake.style.animationDelay = `-${Math.random() * duration}s`;
+    flake.style.setProperty('--drift', `${(Math.random() * 120 - 60).toFixed(0)}px`);
+    frag.appendChild(flake);
+  }
+
+  layer.appendChild(frag);
+  document.body.appendChild(layer);
+}
 
 // ---------------- Боковое меню ----------------
 

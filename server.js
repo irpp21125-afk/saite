@@ -457,10 +457,25 @@ function checkGameKey(req) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+// Реальный IP посетителя.
+// Сайт на FadeHost работает за прокси Cloudflare, поэтому req.socket.remoteAddress —
+// это адрес прокси, один и тот же для всех. Без этого все посетители (в том числе
+// с VPN) попадали в один лимит и получали «Слишком много попыток».
+function clientIp(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) return String(cf).trim();
+  const forwarded = req.headers['x-forwarded-for'];
+  if (forwarded) {
+    const first = String(forwarded).split(',')[0].trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
 // Простой лимит запросов на IP (защита перебора)
 const rateBuckets = new Map();
 function rateLimited(req, max, windowMs) {
-  const ip = req.socket.remoteAddress || 'unknown';
+  const ip = clientIp(req);
   const now = Date.now();
   let bucket = rateBuckets.get(ip);
   if (!bucket || now > bucket.resetAt) {
