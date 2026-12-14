@@ -281,6 +281,28 @@ img, svg { display: block; max-width: 100%; }
   opacity: 0.75;
 }
 
+/* Гирлянда ёлочных шаров — свисает сверху */
+.hero-baubles {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(900px, 78%);
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+  opacity: 0.9;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.45));
+  animation: baubles-sway 7s ease-in-out infinite;
+  transform-origin: top center;
+}
+
+@keyframes baubles-sway {
+  0%, 100% { rotate: -0.7deg; }
+  50%      { rotate: 0.7deg; }
+}
+
 /* Снегопад и заснеженные ёлки */
 .hero-tree {
   position: absolute;
@@ -847,6 +869,12 @@ body::after {
 @media (prefers-reduced-motion: reduce) {
   .snow-layer { display: none; }
   .site-header::after { animation: none; }
+  .hero-baubles { animation: none; }
+}
+
+/* На узких экранах гирлянда шаров полупрозрачна и не лезет под заголовок */
+@media (max-width: 760px) {
+  .hero-baubles { width: 96%; opacity: 0.55; top: -10px; }
 }
 
 /* ---------------- Адаптивность ---------------- */
@@ -864,7 +892,7 @@ body::after {
   .nav { order: 3; width: 100%; margin-left: 0; justify-content: center; }
   .header-auth { margin-left: auto; }
   .hero { padding: 64px 0 90px; }
-  .hero-tree { width: 150px; opacity: 0.7; }
+  .hero-tree { width: 130px; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr; }
   .news-card { flex-direction: column; }
