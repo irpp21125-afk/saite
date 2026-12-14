@@ -1,0 +1,239 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Доска объявлений — RASEIU</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div><span class="logo-text">RASEIU</span></div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/announcements">Объявления</a>
+        <a href="/stats">Статистика</a>
+        <a href="/game">Сервер</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <h1>Доска <span>объявлений</span></h1>
+        <p>Новости и важная информация проекта</p>
+      </div>
+
+      <div style="padding-bottom: 40px;">
+        <!-- Форма редактора (только для модераторов) -->
+        <div id="editor-box" style="display: none;">
+          <div class="panel" style="margin-bottom: 18px;">
+            <h3 id="editor-title">📝 Новое объявление</h3>
+            <div class="field">
+              <label for="ann-title">Заголовок</label>
+              <input type="text" id="ann-title" maxlength="120" placeholder="Например: Открытие сервера">
+            </div>
+            <div class="field">
+              <label for="ann-body">Текст объявления</label>
+              <textarea id="ann-body" rows="6" maxlength="5000" placeholder="Подробности..."
+                style="width:100%; padding:12px 14px; background: var(--bg-2); border:1px solid var(--border); border-radius:10px; color: var(--text); font-size:15px; font-family:inherit; resize:vertical;"></textarea>
+            </div>
+            <label style="display:flex; align-items:center; gap:9px; font-size:13.5px; color:#c8cdd8; margin-bottom:16px; cursor:pointer;">
+              <input type="checkbox" id="ann-pinned" style="width:16px; height:16px; accent-color: var(--accent);">
+              Закрепить наверху
+            </label>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="saveAnnouncement()" id="save-btn">Опубликовать</button>
+              <button class="btn btn-ghost" onclick="cancelEdit()" id="cancel-btn" style="display:none;">Отмена</button>
+            </div>
+            <div id="editor-msg" style="font-size:13px; margin-top:12px;"></div>
+          </div>
+        </div>
+
+        <!-- Кнопка создания -->
+        <div id="create-btn-box" style="display: none; margin-bottom: 18px;">
+          <button class="btn btn-primary" onclick="startCreate()">➕ Создать объявление</button>
+        </div>
+
+        <!-- Список -->
+        <div id="ann-list">
+          <div class="empty"><div class="big">⏳</div><h3>Загрузка...</h3></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <span>© <span id="footer-year">2026</span> RASEIU. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script>
+    const EDIT_LEVEL = 15; // Младший модератор и выше
+    let editingId = null;
+
+    function canEdit() {
+      return currentUser && currentUser.rankLevel >= EDIT_LEVEL;
+    }
+
+    async function loadAnnouncements() {
+      const list = document.getElementById('ann-list');
+      try {
+        const res = await fetch('/api/announcements');
+        const items = await res.json();
+
+        document.getElementById('create-btn-box').style.display = canEdit() ? 'block' : 'none';
+
+        if (!items.length) {
+          list.innerHTML = `
+            <div class="empty">
+              <div class="big">📢</div>
+              <h3>Объявлений пока нет</h3>
+              <p>${canEdit() ? 'Создайте первое объявление кнопкой выше.' : 'Следите за обновлениями.'}</p>
+            </div>`;
+          return;
+        }
+
+        list.innerHTML = items.map((a) => {
+          const date = new Date(a.created_at).toLocaleString('ru-RU', {
+            day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+          });
+          const edited = a.updated_at !== a.created_at
+            ? ' · изменено' : '';
+          return `
+            <div class="ann-item${a.pinned ? ' pinned' : ''}">
+              <div class="ann-head">
+                <span class="ann-title">${escapeHtml(a.title)}</span>
+                ${a.pinned ? '<span class="ann-pin">ЗАКРЕПЛЕНО</span>' : ''}
+                <span class="ann-meta">${escapeHtml(a.author)} · ${date}${edited}</span>
+              </div>
+              <div class="ann-body">${escapeHtml(a.body)}</div>
+              ${canEdit() ? `
+                <div class="ann-actions">
+                  <button class="btn btn-sm btn-ghost" onclick="startEdit(${a.id})">✏️ Изменить</button>
+                  <button class="btn btn-sm btn-danger-ghost" onclick="removeAnnouncement(${a.id})">🗑️ Удалить</button>
+                </div>` : ''}
+            </div>`;
+        }).join('');
+      } catch {
+        list.innerHTML = `<div class="empty"><div class="big">❌</div><h3>Ошибка загрузки</h3></div>`;
+      }
+    }
+
+    async function startEdit(id) {
+      const res = await fetch('/api/announcements');
+      const items = await res.json();
+      const item = items.find((a) => a.id === id);
+      if (!item) return;
+
+      editingId = id;
+      document.getElementById('editor-box').style.display = 'block';
+      document.getElementById('editor-title').textContent = '✏️ Редактирование объявления';
+      document.getElementById('ann-title').value = item.title;
+      document.getElementById('ann-body').value = item.body;
+      document.getElementById('ann-pinned').checked = Boolean(item.pinned);
+      document.getElementById('save-btn').textContent = 'Сохранить';
+      document.getElementById('cancel-btn').style.display = 'inline-flex';
+      document.getElementById('create-btn-box').style.display = 'none';
+      document.getElementById('editor-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function startCreate() {
+      editingId = null;
+      document.getElementById('editor-box').style.display = 'block';
+      document.getElementById('editor-title').textContent = '📝 Новое объявление';
+      document.getElementById('ann-title').value = '';
+      document.getElementById('ann-body').value = '';
+      document.getElementById('ann-pinned').checked = false;
+      document.getElementById('save-btn').textContent = 'Опубликовать';
+      document.getElementById('cancel-btn').style.display = 'inline-flex';
+      document.getElementById('create-btn-box').style.display = 'none';
+      document.getElementById('editor-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function cancelEdit() {
+      editingId = null;
+      document.getElementById('editor-box').style.display = 'none';
+      document.getElementById('create-btn-box').style.display = canEdit() ? 'block' : 'none';
+      document.getElementById('editor-msg').textContent = '';
+    }
+
+    async function saveAnnouncement() {
+      const msg = document.getElementById('editor-msg');
+      const title = document.getElementById('ann-title').value.trim();
+      const body = document.getElementById('ann-body').value.trim();
+      const pinned = document.getElementById('ann-pinned').checked;
+
+      msg.textContent = 'Сохранение...';
+      msg.style.color = 'var(--muted)';
+
+      try {
+        const url = editingId ? `/api/announcements/${editingId}` : '/api/announcements';
+        const method = editingId ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, body, pinned }),
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          msg.textContent = 'Готово';
+          msg.style.color = 'var(--green)';
+          cancelEdit();
+          await loadAnnouncements();
+        } else {
+          msg.textContent = data.error || 'Ошибка';
+          msg.style.color = 'var(--red)';
+        }
+      } catch {
+        msg.textContent = 'Сервер недоступен';
+        msg.style.color = 'var(--red)';
+      }
+    }
+
+    async function removeAnnouncement(id) {
+      if (!confirm('Удалить объявление?')) return;
+      try {
+        const res = await fetch(`/api/announcements/${id}`, { method: 'DELETE' });
+        if (res.ok) await loadAnnouncements();
+        else alert('Ошибка удаления');
+      } catch {
+        alert('Сервер недоступен');
+      }
+    }
+
+    // Ждём, пока common.js определит текущего пользователя
+    window.addEventListener('load', () => setTimeout(loadAnnouncements, 300));
+  </script>
+</body>
+</html>

@@ -15,11 +15,157 @@ let currentUser = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   // Каждый шаг изолирован: сбой одного не ломает остальные
+  try { initSidebar(); } catch (e) { console.error('initSidebar:', e); }
   try { initHeader(); } catch (e) { console.error('initHeader:', e); }
   try { initFooter(); } catch (e) { console.error('initFooter:', e); }
   try { highlightNav(); } catch (e) { console.error('highlightNav:', e); }
   loadCurrentUser();
 });
+
+// ---------------- Боковое меню ----------------
+
+function initSidebar() {
+  // Не дублируем
+  if (document.getElementById('sidebar')) return;
+
+  const aside = document.createElement('aside');
+  aside.className = 'sidebar';
+  aside.id = 'sidebar';
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sidebar-backdrop';
+  backdrop.id = 'sidebar-backdrop';
+
+  aside.innerHTML = `
+    <a href="/" class="sidebar-brand">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="sb-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffc93c"/>
+            <stop offset="1" stop-color="#ff5e3a"/>
+          </linearGradient>
+        </defs>
+        <rect width="64" height="64" rx="16" fill="url(#sb-g)"/>
+        <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+        <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+        <g fill="#201409" transform="translate(33,27)">
+          <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+          <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+          <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+        </g>
+      </svg>
+      <div><span class="logo-text">RASEIU</span></div>
+    </a>
+    <nav class="sidebar-nav" id="sidebar-nav"></nav>
+    <div class="sidebar-footer" id="sidebar-footer"></div>
+  `;
+
+  document.body.insertBefore(backdrop, document.body.firstChild);
+  document.body.insertBefore(aside, document.body.firstChild);
+  document.body.classList.add('has-sidebar');
+
+  backdrop.addEventListener('click', closeSidebar);
+
+  // Горячая зона у левого края: при наведении меню открывается
+  const hotzone = document.createElement('div');
+  hotzone.className = 'sidebar-hotzone';
+  hotzone.id = 'sidebar-hotzone';
+  document.body.insertBefore(hotzone, document.body.firstChild);
+
+  let hoverTimer = null;
+  hotzone.addEventListener('mouseenter', () => {
+    if (window.innerWidth < 1024) return; // на мобильных — по клику
+    aside.classList.add('open');
+    clearTimeout(hoverTimer);
+  });
+  aside.addEventListener('mouseleave', () => {
+    if (window.innerWidth < 1024) return;
+    hoverTimer = setTimeout(() => aside.classList.remove('open'), 180);
+  });
+  aside.addEventListener('mouseenter', () => clearTimeout(hoverTimer));
+
+  // Бургер в шапку
+  const headerInner = document.querySelector('.header-inner');
+  if (headerInner && !headerInner.querySelector('.burger')) {
+    const burger = document.createElement('button');
+    burger.className = 'burger';
+    burger.type = 'button';
+    burger.setAttribute('aria-label', 'Меню');
+    burger.innerHTML = '☰';
+    burger.addEventListener('click', toggleSidebar);
+    headerInner.insertBefore(burger, headerInner.firstChild);
+  }
+
+  renderSidebarNav();
+}
+
+function renderSidebarNav() {
+  const nav = document.getElementById('sidebar-nav');
+  if (!nav) return;
+
+  const path = window.location.pathname;
+  const isStaff = currentUser && currentUser.rankLevel >= 15;
+
+  const items = [
+    { group: 'Сообщество' },
+    { href: '/game', icon: '🎮', label: 'Игровой сервер' },
+    { group: 'Аккаунт' },
+    { href: '/account', icon: '👤', label: 'Личный кабинет' },
+  ];
+
+  if (isStaff) {
+    items.push({ group: 'Управление' });
+    items.push({ href: '/admin', icon: '🛡️', label: 'Админ-панель' });
+  }
+
+  items.push({ group: 'Ссылки' });
+  items.push({ href: CONFIG.forumUrl, icon: '💬', label: 'Форум', external: true });
+
+  nav.innerHTML = items.map((item) => {
+    if (item.group) return `<div class="sidebar-label">${item.group}</div>`;
+    const active = item.href === path ? ' active' : '';
+    const ext = item.external ? '<span class="ext">↗</span>' : '';
+    const target = item.external ? ' target="_blank" rel="noopener"' : '';
+    return `<a class="sidebar-link${active}" href="${item.href}"${target}>
+      <span class="ico">${item.icon}</span><span>${item.label}</span>${ext}
+    </a>`;
+  }).join('');
+
+  renderSidebarFooter();
+}
+
+function renderSidebarFooter() {
+  const footer = document.getElementById('sidebar-footer');
+  if (!footer) return;
+
+  if (currentUser) {
+    footer.innerHTML = `
+      <div class="sidebar-user">
+        <div class="avatar">${escapeHtml(currentUser.username.charAt(0).toUpperCase())}</div>
+        <div style="min-width:0;">
+          <div class="uname">${escapeHtml(currentUser.username)}</div>
+          <div class="sidebar-balance">${formatBalance(currentUser.balance)}</div>
+        </div>
+      </div>
+      <button class="sidebar-logout" onclick="logout()">🚪 Выйти</button>
+    `;
+  } else {
+    footer.innerHTML = `
+      <a href="/login" class="sidebar-link"><span class="ico">🔑</span><span>Войти</span></a>
+      <a href="/register" class="sidebar-link"><span class="ico">✨</span><span>Регистрация</span></a>
+    `;
+  }
+}
+
+function toggleSidebar() {
+  document.getElementById('sidebar')?.classList.toggle('open');
+  document.getElementById('sidebar-backdrop')?.classList.toggle('show');
+}
+
+function closeSidebar() {
+  document.getElementById('sidebar')?.classList.remove('open');
+  document.getElementById('sidebar-backdrop')?.classList.remove('show');
+}
 
 // ---------------- Шапка ----------------
 
@@ -56,6 +202,7 @@ async function loadCurrentUser() {
 
   updateHeaderAuth();
   updateAccountPage();
+  try { renderSidebarNav(); } catch (e) { console.error('renderSidebarNav:', e); }
 
   // Уже авторизован — нечего делать на формах входа/регистрации
   const path = window.location.pathname;
@@ -80,26 +227,10 @@ function showNetworkError() {
 // ---------------- Обновление шапки ----------------
 
 function updateHeaderAuth() {
+  // Блок авторизации больше не выводится в шапке —
+  // всё управление в боковом меню (renderSidebarFooter)
   const authContainer = document.getElementById('header-auth');
-  if (!authContainer) return;
-
-  if (currentUser) {
-    const balance = formatBalance(currentUser.balance);
-    const initial = currentUser.username.charAt(0).toUpperCase();
-    authContainer.innerHTML = `
-      <div class="user-chip">
-        <div class="avatar">${escapeHtml(initial)}</div>
-        <span class="uname">${escapeHtml(currentUser.username)}</span>
-      </div>
-      <div class="balance">${balance}</div>
-      <button class="btn btn-sm btn-ghost" onclick="logout()">Выйти</button>
-    `;
-  } else {
-    authContainer.innerHTML = `
-      <a href="/login" class="btn btn-sm btn-ghost">Войти</a>
-      <a href="/register" class="btn btn-sm btn-primary">Регистрация</a>
-    `;
-  }
+  if (authContainer) authContainer.remove();
 }
 
 // ---------------- Обновление страницы аккаунта ----------------

@@ -18,6 +18,9 @@ const SESSION_COOKIE = 'sa_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 дней
 const FORUM_URL = 'https://whg130681.samp.date/index.php?forums';
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
+// Ключ для интеграции с игровым сервером SA-MP.
+// Задаётся переменной окружения GAME_API_KEY на хостинге.
+const GAME_API_KEY = process.env.GAME_API_KEY || 'change-me-game-key';
 
 // ---------------- Хранилище данных ----------------
 // Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
@@ -50,7 +53,54 @@ try {
       expires_at INTEGER NOT NULL
     )
   `);
+  // Доска объявлений
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS announcements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      author TEXT NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  // Заготовка под интеграцию с игровым сервером SA-MP
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_players (
+      nickname TEXT PRIMARY KEY COLLATE NOCASE,
+      user_id INTEGER,
+      level INTEGER NOT NULL DEFAULT 1,
+      money INTEGER NOT NULL DEFAULT 0,
+      hours_played REAL NOT NULL DEFAULT 0,
+      kills INTEGER NOT NULL DEFAULT 0,
+      deaths INTEGER NOT NULL DEFAULT 0,
+      faction TEXT,
+      last_seen TEXT
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_servers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      mode TEXT,
+      max_players INTEGER NOT NULL DEFAULT 500,
+      online INTEGER NOT NULL DEFAULT 0,
+      is_online INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  // Начальные записи серверов (если таблица пуста)
+  const serverCount = db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c;
+  if (Number(serverCount) === 0) {
+    db.prepare('INSERT INTO game_servers (name, host, port, mode, max_players) VALUES (?, ?, ?, ?, ?)')
+      .run('RASEIU: Classic', '127.0.0.1', 7777, 'RP', 500);
+    db.prepare('INSERT INTO game_servers (name, host, port, mode, max_players) VALUES (?, ?, ?, ?, ?)')
+      .run('RASEIU: Racing', '127.0.0.1', 7778, 'Гонки', 300);
+  }
   console.log('✓ Используется SQLite');
 } catch (err) {
   console.log('⚠ SQLite недоступен, использую JSON-хранилище');
@@ -59,13 +109,17 @@ try {
     if (fs.existsSync(DATA_FILE)) {
       jsonStore = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     } else {
-      jsonStore = { users: [], sessions: [], nextId: 1 };
+      jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
       fs.writeFileSync(DATA_FILE, JSON.stringify(jsonStore, null, 2));
     }
+    // Совместимость со старыми файлами
+    jsonStore.announcements ||= [];
+    jsonStore.gamePlayers ||= [];
+    jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
     console.log('✓ Хранилище: data.json');
   } catch (fileErr) {
     console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
-    jsonStore = { users: [], sessions: [], nextId: 1 };
+    jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
   }
 }
 
@@ -214,6 +268,140 @@ function sessionCookie(token, maxAgeSec) {
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
 }
 
+// ---------------- Доска объявлений ----------------
+
+// Минимальный уровень для управления объявлениями
+const ANNOUNCEMENT_EDIT_LEVEL = 15; // Младший модератор и выше
+
+function listAnnouncements() {
+  if (db) {
+    return db.prepare('SELECT * FROM announcements ORDER BY pinned DESC, created_at DESC').all();
+  }
+  return [...jsonStore.announcements].sort((a, b) => {
+    if (a.pinned !== b.pinned) return b.pinned - a.pinned;
+    return b.created_at.localeCompare(a.created_at);
+  });
+}
+
+function createAnnouncement({ title, body, author, pinned }) {
+  const now = new Date().toISOString();
+  if (db) {
+    const info = db
+      .prepare('INSERT INTO announcements (title, body, author, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(title, body, author, pinned ? 1 : 0, now, now);
+    return Number(info.lastInsertRowid);
+  }
+  const id = jsonStore.nextAnnouncementId++;
+  jsonStore.announcements.push({
+    id, title, body, author,
+    pinned: pinned ? 1 : 0,
+    created_at: now, updated_at: now,
+  });
+  saveJsonStore();
+  return id;
+}
+
+function updateAnnouncement(id, { title, body, pinned }) {
+  const now = new Date().toISOString();
+  if (db) {
+    const result = db
+      .prepare('UPDATE announcements SET title = ?, body = ?, pinned = ?, updated_at = ? WHERE id = ?')
+      .run(title, body, pinned ? 1 : 0, now, id);
+    return result.changes > 0;
+  }
+  const item = jsonStore.announcements.find((a) => a.id === Number(id));
+  if (!item) return false;
+  item.title = title;
+  item.body = body;
+  item.pinned = pinned ? 1 : 0;
+  item.updated_at = now;
+  saveJsonStore();
+  return true;
+}
+
+function deleteAnnouncement(id) {
+  if (db) {
+    return db.prepare('DELETE FROM announcements WHERE id = ?').run(id).changes > 0;
+  }
+  const before = jsonStore.announcements.length;
+  jsonStore.announcements = jsonStore.announcements.filter((a) => a.id !== Number(id));
+  if (jsonStore.announcements.length === before) return false;
+  saveJsonStore();
+  return true;
+}
+
+// ---------------- Данные игрового сервера (SA-MP) ----------------
+
+function listGamePlayers() {
+  if (db) {
+    return db.prepare('SELECT * FROM game_players ORDER BY hours_played DESC, kills DESC').all();
+  }
+  return [...jsonStore.gamePlayers].sort((a, b) => (b.hours_played || 0) - (a.hours_played || 0));
+}
+
+function upsertGamePlayer(data) {
+  const now = new Date().toISOString();
+  const row = {
+    nickname: data.nickname,
+    user_id: data.userId ?? null,
+    level: Number(data.level) || 1,
+    money: Number(data.money) || 0,
+    hours_played: Number(data.hoursPlayed) || 0,
+    kills: Number(data.kills) || 0,
+    deaths: Number(data.deaths) || 0,
+    faction: data.faction || null,
+    last_seen: now,
+  };
+
+  if (db) {
+    db.prepare(`
+      INSERT INTO game_players (nickname, user_id, level, money, hours_played, kills, deaths, faction, last_seen)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(nickname) DO UPDATE SET
+        user_id = excluded.user_id,
+        level = excluded.level,
+        money = excluded.money,
+        hours_played = excluded.hours_played,
+        kills = excluded.kills,
+        deaths = excluded.deaths,
+        faction = excluded.faction,
+        last_seen = excluded.last_seen
+    `).run(row.nickname, row.user_id, row.level, row.money, row.hours_played, row.kills, row.deaths, row.faction, row.last_seen);
+    return row;
+  }
+
+  const existing = jsonStore.gamePlayers.find(
+    (p) => p.nickname.toLowerCase() === String(row.nickname).toLowerCase()
+  );
+  if (existing) Object.assign(existing, row);
+  else jsonStore.gamePlayers.push(row);
+  saveJsonStore();
+  return row;
+}
+
+function listGameServers() {
+  if (db) {
+    return db.prepare('SELECT * FROM game_servers ORDER BY id').all();
+  }
+  return jsonStore.gameServers || [];
+}
+
+function updateGameServer(id, { online, isOnline }) {
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare('UPDATE game_servers SET online = ?, is_online = ?, updated_at = ? WHERE id = ?')
+      .run(Number(online) || 0, isOnline ? 1 : 0, now, id);
+    return;
+  }
+  const srv = (jsonStore.gameServers || []).find((s) => s.id === Number(id));
+  if (srv) {
+    srv.online = Number(online) || 0;
+    srv.is_online = isOnline ? 1 : 0;
+    srv.updated_at = now;
+    saveJsonStore();
+  }
+}
+
 function parseCookies(req) {
   const out = {};
   const header = req.headers.cookie;
@@ -258,6 +446,15 @@ function sendJson(res, status, data, extraHeaders = {}) {
     ...extraHeaders,
   });
   res.end(body);
+}
+
+// Проверка ключа игрового сервера (заголовок X-Game-Key или ?key=)
+function checkGameKey(req) {
+  const url = new URL(req.url, 'http://localhost');
+  const provided = req.headers['x-game-key'] || url.searchParams.get('key') || '';
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(GAME_API_KEY);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // Простой лимит запросов на IP (защита перебора)
@@ -468,6 +665,95 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { forumUrl: FORUM_URL });
   }
 
+  // ---------------- Доска объявлений ----------------
+
+  if (pathname === '/api/announcements' && req.method === 'GET') {
+    return sendJson(res, 200, listAnnouncements());
+  }
+
+  if (pathname === '/api/announcements' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < ANNOUNCEMENT_EDIT_LEVEL) {
+      return sendJson(res, 403, { error: 'Нужен уровень Младшего модератора (15) и выше.' });
+    }
+    const body = await readJsonBody(req);
+    const title = String(body.title || '').trim();
+    const text = String(body.body || '').trim();
+    if (title.length < 3 || title.length > 120) {
+      return sendJson(res, 400, { error: 'Заголовок: от 3 до 120 символов.' });
+    }
+    if (text.length < 3 || text.length > 5000) {
+      return sendJson(res, 400, { error: 'Текст: от 3 до 5000 символов.' });
+    }
+    const id = createAnnouncement({
+      title, body: text, author: user.username, pinned: Boolean(body.pinned),
+    });
+    return sendJson(res, 200, { ok: true, id });
+  }
+
+  const annMatch = pathname.match(/^\/api\/announcements\/(\d+)$/);
+  if (annMatch) {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < ANNOUNCEMENT_EDIT_LEVEL) {
+      return sendJson(res, 403, { error: 'Нужен уровень Младшего модератора (15) и выше.' });
+    }
+    const id = Number(annMatch[1]);
+
+    if (req.method === 'PUT') {
+      const body = await readJsonBody(req);
+      const title = String(body.title || '').trim();
+      const text = String(body.body || '').trim();
+      if (title.length < 3 || title.length > 120) {
+        return sendJson(res, 400, { error: 'Заголовок: от 3 до 120 символов.' });
+      }
+      if (text.length < 3 || text.length > 5000) {
+        return sendJson(res, 400, { error: 'Текст: от 3 до 5000 символов.' });
+      }
+      const ok = updateAnnouncement(id, { title, body: text, pinned: Boolean(body.pinned) });
+      if (!ok) return sendJson(res, 404, { error: 'Объявление не найдено.' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'DELETE') {
+      const ok = deleteAnnouncement(id);
+      if (!ok) return sendJson(res, 404, { error: 'Объявление не найдено.' });
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // ---------------- Интеграция с игровым сервером SA-MP ----------------
+
+  if (pathname === '/api/game/players' && req.method === 'GET') {
+    return sendJson(res, 200, listGamePlayers());
+  }
+
+  if (pathname === '/api/game/servers' && req.method === 'GET') {
+    return sendJson(res, 200, listGameServers());
+  }
+
+  if (pathname === '/api/game/player' && req.method === 'POST') {
+    // Вызывается игровым сервером (Pawn-плагин / HTTP-запрос)
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    const body = await readJsonBody(req, 64 * 1024);
+    if (!body.nickname || String(body.nickname).length < 2) {
+      return sendJson(res, 400, { error: 'Не указан nickname.' });
+    }
+    return sendJson(res, 200, { ok: true, player: upsertGamePlayer(body) });
+  }
+
+  if (pathname === '/api/game/server-status' && req.method === 'POST') {
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    const body = await readJsonBody(req);
+    const id = Number(body.serverId);
+    if (!id) return sendJson(res, 400, { error: 'Не указан serverId.' });
+    updateGameServer(id, { online: body.online, isOnline: body.isOnline !== false });
+    return sendJson(res, 200, { ok: true });
+  }
+
   return sendJson(res, 404, { error: 'Не найдено' });
 }
 
@@ -497,6 +783,8 @@ const PAGES = {
   '/account': 'account.html',
   '/stats': 'stats.html',
   '/admin': 'admin.html',
+  '/announcements': 'announcements.html',
+  '/game': 'game.html',
 };
 
 function serveStatic(req, res, pathname) {
@@ -544,8 +832,9 @@ const server = http.createServer(async (req, res) => {
     try { pathname = decodeURIComponent(pathname); } catch { /* оставим как есть */ }
 
     if (pathname.startsWith('/api/')) {
-      if (req.method !== 'GET' && req.method !== 'POST') {
-        res.writeHead(405, { Allow: 'GET, POST' });
+      const allowed = ['GET', 'POST', 'PUT', 'DELETE'];
+      if (!allowed.includes(req.method)) {
+        res.writeHead(405, { Allow: allowed.join(', ') });
         res.end('Метод не поддерживается');
         return;
       }

@@ -502,6 +502,234 @@ img, svg { display: block; max-width: 100%; }
 .soon-row .t { font-weight: 600; font-size: 14px; }
 .soon-row .d { color: var(--muted); font-size: 12.5px; }
 
+/* ---------------- Боковое меню ---------------- */
+
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 232px;
+  background: linear-gradient(180deg, #0e1220 0%, #0b0e16 100%);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  z-index: 60;
+  transform: translateX(-100%);
+  transition: transform 0.25s ease;
+  overflow-y: auto;
+}
+.sidebar.open { transform: translateX(0); }
+
+/* На десктопе меню скрыто, появляется при наведении */
+@media (min-width: 1024px) {
+  .sidebar { transform: translateX(-100%); }
+  .sidebar:hover,
+  .sidebar.open { transform: translateX(0); }
+  body.has-sidebar { padding-left: 0 !important; }
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-bottom: 1px solid var(--border);
+  text-decoration: none;
+}
+.sidebar-brand svg { width: 34px; height: 34px; flex-shrink: 0; }
+.sidebar-brand .logo-text { font-size: 15px; }
+
+.sidebar-nav { padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; }
+.sidebar-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #5b6478;
+  padding: 12px 12px 6px;
+  font-weight: 700;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: #b8bfcd;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s, color 0.15s;
+  position: relative;
+}
+.sidebar-link .ico { font-size: 15px; width: 18px; text-align: center; flex-shrink: 0; }
+.sidebar-link:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+.sidebar-link.active {
+  background: linear-gradient(90deg, rgba(255, 140, 26, 0.18), rgba(255, 140, 26, 0.04));
+  color: #ffc98a;
+}
+.sidebar-link.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--yellow), var(--accent-2));
+}
+.sidebar-link .ext { margin-left: auto; font-size: 10px; opacity: 0.6; }
+
+.sidebar-footer {
+  margin-top: auto;
+  padding: 14px 10px 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sidebar-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  overflow: hidden;
+}
+.sidebar-user .avatar { width: 28px; height: 28px; font-size: 13px; }
+.sidebar-user .uname { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-balance { font-size: 11.5px; color: var(--yellow); font-weight: 700; }
+
+.sidebar-logout {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 92, 92, 0.3);
+  background: transparent;
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.sidebar-logout:hover { background: rgba(255, 92, 92, 0.1); }
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 55;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.sidebar-backdrop.show { opacity: 1; pointer-events: auto; }
+
+/* На десктопе меню выезжает при наведении, затемнение не нужно */
+@media (min-width: 1024px) {
+  .sidebar-backdrop { display: none !important; }
+}
+
+/* Кнопка-бургер */
+.burger {
+  display: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 17px;
+  cursor: pointer;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 1024px) {
+  .sidebar { transform: translateX(0); }
+  body.has-sidebar { padding-left: 232px; }
+  .sidebar-backdrop { display: none; }
+  .burger { display: none !important; }
+}
+
+@media (max-width: 1023px) {
+  .burger { display: flex; }
+}
+
+/* Горячая зона у левого края — активирует меню при наведении */
+.sidebar-hotzone {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 100vh;
+  z-index: 59;
+}
+
+/* ---------------- Объявления ---------------- */
+
+.ann-item {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 14px;
+}
+.ann-item.pinned { border-color: rgba(255, 201, 60, 0.45); background: linear-gradient(180deg, rgba(255, 201, 60, 0.05), var(--panel)); }
+.ann-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.ann-title { font-size: 16.5px; font-weight: 700; }
+.ann-pin {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 201, 60, 0.15);
+  color: var(--yellow);
+  border: 1px solid rgba(255, 201, 60, 0.4);
+}
+.ann-meta { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ann-body { color: #c4cad6; font-size: 14px; white-space: pre-wrap; }
+.ann-actions { display: flex; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ---------------- Игровой сервер ---------------- */
+
+.game-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.game-status .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.game-status .dot.on { background: var(--green); box-shadow: 0 0 10px rgba(70, 214, 124, 0.7); }
+.game-status .dot.off { background: var(--red); }
+.game-status .name { font-weight: 700; font-size: 14.5px; }
+.game-status .meta { margin-left: auto; color: var(--muted); font-size: 12.5px; }
+
+.code-block {
+  background: #0a0d15;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  color: #a9e8b6;
+  overflow-x: auto;
+  white-space: pre;
+  line-height: 1.6;
+}
+
 /* ---------------- Подвал ---------------- */
 
 .site-footer { border-top: 1px solid var(--border); background: var(--bg-2); margin-top: 64px; }
