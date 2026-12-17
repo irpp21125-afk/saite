@@ -121,6 +121,48 @@ try {
       created_at TEXT NOT NULL
     )
   `);
+  // Рынок акций: акции добавляют админы, цена растёт сама по времени
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stocks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticker TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      base_price REAL NOT NULL DEFAULT 1,
+      price REAL NOT NULL DEFAULT 1,
+      growth_per_hour REAL NOT NULL DEFAULT 0.01,
+      last_tick INTEGER NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stock_holdings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      stock_id INTEGER NOT NULL REFERENCES stocks(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL DEFAULT 0,
+      avg_price REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, stock_id)
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stock_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      username TEXT NOT NULL,
+      stock_id INTEGER NOT NULL,
+      ticker TEXT NOT NULL,
+      side TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      price REAL NOT NULL,
+      total REAL NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   // Начальные записи серверов (если таблица пуста)
   const serverCount = db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c;
@@ -137,16 +179,31 @@ try {
   try {
     if (fs.existsSync(DATA_FILE)) {
       jsonStore = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      // Совместимость со старыми файлами
+      jsonStore.announcements ||= [];
+      jsonStore.gamePlayers ||= [];
+      jsonStore.marketListings ||= [];
+      jsonStore.marketDeals ||= [];
+      jsonStore.stocks ||= [];
+      jsonStore.stockHoldings ||= [];
+      jsonStore.stockTrades ||= [];
+      jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
     } else {
       jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
       jsonStore.marketListings = [];
       jsonStore.marketDeals = [];
+      jsonStore.stocks = [];
+      jsonStore.stockHoldings = [];
+      jsonStore.stockTrades = [];
     }
   } catch (fileErr) {
     console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
     jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
     jsonStore.marketListings = [];
     jsonStore.marketDeals = [];
+    jsonStore.stocks = [];
+    jsonStore.stockHoldings = [];
+    jsonStore.stockTrades = [];
   }
 }
 
@@ -648,6 +705,329 @@ function listMyMarketDeals(userId) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+// ---------------- Рынок акций ----------------
+
+// Минимальный уровень для управления акциями (Руководитель и выше, включая Основателя)
+const STOCK_ADMIN_LEVEL = 95;
+const STOCK_MAX_PRICE = 1_000_000_000;
+
+function roundMoney(v) {
+  return Math.round(Number(v) * 100) / 100;
+}
+
+// «Тик» акции: догоняем рост за прошедшее время (работает и после сна сервера)
+function tickStock(stock) {
+  const now = Date.now();
+  const last = Number(stock.last_tick) || now;
+  const hours = (now - last) / 3_600_000;
+  if (hours <= 0.00001) return stock;
+
+  const rate = Math.max(-0.05, Math.min(0.2, Number(stock.growth_per_hour) || 0));
+  let price = Number(stock.price) || 1;
+  price = price * Math.pow(1 + rate, hours);
+  price = Math.min(STOCK_MAX_PRICE, Math.max(0.01, price));
+  price = roundMoney(price);
+
+  stock.price = price;
+  stock.last_tick = now;
+
+  if (db) {
+    db.prepare('UPDATE stocks SET price = ?, last_tick = ?, updated_at = ? WHERE id = ?')
+      .run(price, now, new Date(now).toISOString(), stock.id);
+  } else {
+    saveJsonStore();
+  }
+  return stock;
+}
+
+function listStocks() {
+  if (db) {
+    const rows = db.prepare('SELECT * FROM stocks WHERE is_active = 1 ORDER BY id').all();
+    return rows.map(tickStock);
+  }
+  return (jsonStore.stocks || [])
+    .filter((s) => Number(s.is_active) !== 0)
+    .map(tickStock);
+}
+
+function getStock(id) {
+  const sid = Number(id);
+  if (!Number.isInteger(sid) || sid <= 0) return null;
+  const row = db
+    ? db.prepare('SELECT * FROM stocks WHERE id = ? AND is_active = 1').get(sid)
+    : (jsonStore.stocks || []).find((s) => Number(s.id) === sid && Number(s.is_active) !== 0);
+  return row ? tickStock(row) : null;
+}
+
+function findStockByTicker(ticker) {
+  const t = String(ticker || '').trim();
+  if (!t) return null;
+  return db
+    ? db.prepare('SELECT * FROM stocks WHERE ticker = ?').get(t)
+    : (jsonStore.stocks || []).find((s) => String(s.ticker).toLowerCase() === t.toLowerCase());
+}
+
+function createStock({ ticker, name, description, price, growthPerHour, createdBy }) {
+  const now = Date.now();
+  const iso = new Date(now).toISOString();
+  const pr = roundMoney(Math.max(0.01, Math.min(STOCK_MAX_PRICE, Number(price) || 1)));
+  const growth = Math.max(-0.05, Math.min(0.2, Number(growthPerHour) || 0));
+
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO stocks (ticker, name, description, base_price, price, growth_per_hour, last_tick, is_active, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(ticker, name, description, pr, pr, growth, now, createdBy, iso, iso);
+    return Number(info.lastInsertRowid);
+  }
+
+  const id = (jsonStore.nextStockId = (jsonStore.nextStockId || 1) + 1);
+  jsonStore.stocks = jsonStore.stocks || [];
+  jsonStore.stocks.push({
+    id, ticker, name, description,
+    base_price: pr, price: pr, growth_per_hour: growth,
+    last_tick: now, is_active: 1, created_by: createdBy,
+    created_at: iso, updated_at: iso,
+  });
+  saveJsonStore();
+  return id;
+}
+
+function updateStock(id, { name, description, price, growthPerHour }) {
+  const stock = getStock(id);
+  if (!stock) return false;
+  const iso = new Date().toISOString();
+  const pr = price == null ? stock.price : roundMoney(Math.max(0.01, Math.min(STOCK_MAX_PRICE, Number(price) || stock.price)));
+  const growth = growthPerHour == null
+    ? Number(stock.growth_per_hour)
+    : Math.max(-0.05, Math.min(0.2, Number(growthPerHour) || 0));
+
+  if (db) {
+    db.prepare('UPDATE stocks SET name = ?, description = ?, price = ?, growth_per_hour = ?, updated_at = ? WHERE id = ?')
+      .run(name ?? stock.name, description ?? stock.description, pr, growth, iso, stock.id);
+    return true;
+  }
+
+  const row = (jsonStore.stocks || []).find((s) => Number(s.id) === Number(stock.id));
+  if (!row) return false;
+  row.name = name ?? row.name;
+  row.description = description ?? row.description;
+  row.price = pr;
+  row.growth_per_hour = growth;
+  row.updated_at = iso;
+  saveJsonStore();
+  return true;
+}
+
+function removeStock(id) {
+  const stock = getStock(id);
+  if (!stock) return false;
+  if (db) {
+    return db.prepare('UPDATE stocks SET is_active = 0, updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), stock.id).changes > 0;
+  }
+  const row = (jsonStore.stocks || []).find((s) => Number(s.id) === Number(stock.id));
+  if (!row) return false;
+  row.is_active = 0;
+  row.updated_at = new Date().toISOString();
+  saveJsonStore();
+  return true;
+}
+
+function getHolding(userId, stockId) {
+  if (db) {
+    return db.prepare('SELECT * FROM stock_holdings WHERE user_id = ? AND stock_id = ?')
+      .get(Number(userId), Number(stockId));
+  }
+  return (jsonStore.stockHoldings || []).find(
+    (h) => Number(h.user_id) === Number(userId) && Number(h.stock_id) === Number(stockId)
+  );
+}
+
+function setHolding(userId, stockId, quantity, avgPrice) {
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare(`
+      INSERT INTO stock_holdings (user_id, stock_id, quantity, avg_price, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, stock_id) DO UPDATE SET
+        quantity = excluded.quantity,
+        avg_price = excluded.avg_price,
+        updated_at = excluded.updated_at
+    `).run(Number(userId), Number(stockId), Number(quantity), Number(avgPrice), now);
+    return;
+  }
+  jsonStore.stockHoldings = jsonStore.stockHoldings || [];
+  const existing = getHolding(userId, stockId);
+  if (existing) {
+    existing.quantity = Number(quantity);
+    existing.avg_price = Number(avgPrice);
+    existing.updated_at = now;
+  } else {
+    jsonStore.stockHoldings.push({
+      user_id: Number(userId), stock_id: Number(stockId),
+      quantity: Number(quantity), avg_price: Number(avgPrice), updated_at: now,
+    });
+  }
+  saveJsonStore();
+}
+
+function recordStockTrade({ user, stock, side, quantity, price, total }) {
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare(`
+      INSERT INTO stock_trades (user_id, username, stock_id, ticker, side, quantity, price, total, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(user.id, user.username, stock.id, stock.ticker, side, quantity, price, total, now);
+    return;
+  }
+  jsonStore.stockTrades = jsonStore.stockTrades || [];
+  jsonStore.stockTrades.push({
+    id: (jsonStore.nextStockTradeId = (jsonStore.nextStockTradeId || 1) + 1),
+    user_id: user.id, username: user.username, stock_id: stock.id, ticker: stock.ticker,
+    side, quantity, price, total, created_at: now,
+  });
+  saveJsonStore();
+}
+
+function buyStock(stockId, quantity, user) {
+  const stock = getStock(stockId);
+  if (!stock) return { error: 'Акция не найдена.' };
+  const qty = Number(quantity);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 100000) {
+    return { error: 'Количество: целое число от 1 до 100000.' };
+  }
+  const price = Number(stock.price);
+  const total = roundMoney(price * qty);
+  if (Number(user.balance) < total) {
+    return { error: `Недостаточно средств. Нужно ${total} ₽.` };
+  }
+
+  const holding = getHolding(user.id, stock.id);
+  const oldQty = holding ? Number(holding.quantity) : 0;
+  const oldAvg = holding ? Number(holding.avg_price) : 0;
+  const newQty = oldQty + qty;
+  const newAvg = (oldAvg * oldQty + total) / newQty;
+
+  if (db) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE id = ?').run(total, user.id);
+      setHolding(user.id, stock.id, newQty, newAvg);
+      recordStockTrade({ user, stock, side: 'buy', quantity: qty, price, total });
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+  } else {
+    const seller = findUserById(user.id);
+    if (seller) seller.balance = Number(seller.balance) - total;
+    setHolding(user.id, stock.id, newQty, newAvg);
+    recordStockTrade({ user, stock, side: 'buy', quantity: qty, price, total });
+  }
+
+  return {
+    ok: true,
+    ticker: stock.ticker,
+    quantity: qty,
+    price,
+    total,
+    newBalance: roundMoney(Number(user.balance) - total),
+  };
+}
+
+function sellStock(stockId, quantity, user) {
+  const stock = getStock(stockId);
+  if (!stock) return { error: 'Акция не найдена.' };
+  const qty = Number(quantity);
+  if (!Number.isInteger(qty) || qty < 1) {
+    return { error: 'Количество должно быть целым числом больше нуля.' };
+  }
+  const holding = getHolding(user.id, stock.id);
+  const have = holding ? Number(holding.quantity) : 0;
+  if (have < qty) {
+    return { error: `У вас только ${have} акц.` };
+  }
+
+  const price = Number(stock.price);
+  const total = roundMoney(price * qty);
+  const left = have - qty;
+
+  if (db) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').run(total, user.id);
+      if (left === 0) {
+        db.prepare('DELETE FROM stock_holdings WHERE user_id = ? AND stock_id = ?').run(user.id, stock.id);
+      } else {
+        setHolding(user.id, stock.id, left, Number(holding.avg_price));
+      }
+      recordStockTrade({ user, stock, side: 'sell', quantity: qty, price, total });
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+  } else {
+    const me = findUserById(user.id);
+    if (me) me.balance = Number(me.balance) + total;
+    if (left === 0) {
+      jsonStore.stockHoldings = (jsonStore.stockHoldings || []).filter(
+        (h) => !(Number(h.user_id) === Number(user.id) && Number(h.stock_id) === Number(stock.id))
+      );
+      saveJsonStore();
+    } else {
+      setHolding(user.id, stock.id, left, Number(holding.avg_price));
+    }
+    recordStockTrade({ user, stock, side: 'sell', quantity: qty, price, total });
+  }
+
+  return {
+    ok: true,
+    ticker: stock.ticker,
+    quantity: qty,
+    price,
+    total,
+    newBalance: roundMoney(Number(user.balance) + total),
+  };
+}
+
+function listMyPortfolio(userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return { holdings: [], trades: [] };
+
+  const all = listStocks();
+  const byId = new Map(all.map((s) => [Number(s.id), s]));
+
+  const rows = db
+    ? db.prepare('SELECT * FROM stock_holdings WHERE user_id = ? AND quantity > 0').all(uid)
+    : (jsonStore.stockHoldings || []).filter((h) => Number(h.user_id) === uid && Number(h.quantity) > 0);
+
+  const holdings = rows.map((h) => {
+    const stock = byId.get(Number(h.stock_id));
+    const qty = Number(h.quantity);
+    const avg = Number(h.avg_price);
+    const price = stock ? Number(stock.price) : 0;
+    return {
+      stockId: Number(h.stock_id),
+      ticker: stock ? stock.ticker : '—',
+      name: stock ? stock.name : 'Акция снята с торгов',
+      quantity: qty,
+      avgPrice: roundMoney(avg),
+      price: roundMoney(price),
+      value: roundMoney(price * qty),
+      profit: roundMoney((price - avg) * qty),
+    };
+  });
+
+  const trades = db
+    ? db.prepare('SELECT * FROM stock_trades WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(uid)
+    : (jsonStore.stockTrades || []).filter((t) => Number(t.user_id) === uid).slice(-50).reverse();
+
+  return { holdings, trades };
+}
+
 function parseCookies(req) {
   const out = {};
   const header = req.headers.cookie;
@@ -739,6 +1119,12 @@ setInterval(() => {
   } else if (jsonStore) {
     jsonStore.sessions = jsonStore.sessions.filter(s => s.expires_at >= now);
     saveJsonStore();
+  }
+  // Рынок акций тикает сам: цены растут со временем, даже пока никто не на сайте
+  try {
+    listStocks();
+  } catch {
+    /* не роняем сервер из-за биржи */
   }
 }, 60 * 1000).unref();
 
@@ -1107,6 +1493,143 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { listings: mine, deals: listMyMarketDeals(user.id) });
   }
 
+  // ---------------- Рынок акций ----------------
+
+  if (pathname === '/api/stocks' && req.method === 'GET') {
+    // Цены «догоняются» при каждом чтении, поэтому рынок растёт сам
+    const rows = listStocks().map((s) => {
+      const base = Number(s.base_price) || Number(s.price) || 1;
+      const price = Number(s.price) || 1;
+      const rate = Number(s.growth_per_hour) || 0;
+      return {
+        id: Number(s.id),
+        ticker: s.ticker,
+        name: s.name,
+        description: s.description,
+        price: roundMoney(price),
+        basePrice: roundMoney(base),
+        growthPerHour: rate,
+        growthFromStart: roundMoney(((price / base) - 1) * 100),
+        growth24h: roundMoney((Math.pow(1 + rate, 24) - 1) * 100),
+        createdAt: s.created_at,
+      };
+    });
+    return sendJson(res, 200, rows);
+  }
+
+  if (pathname === '/api/stocks' && req.method === 'POST') {
+    // Добавлять акции могут только админы (Руководитель 95+ и Основатель)
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < STOCK_ADMIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Добавлять акции может только администрация (уровень 95+).' });
+    }
+
+    const body = await readJsonBody(req);
+    const ticker = String(body.ticker || '').trim().toUpperCase();
+    const name = String(body.name || '').trim();
+    const description = String(body.description || '').trim();
+    const price = Number(body.price);
+    const growthPerHour = Number(body.growthPerHour ?? 0.01);
+
+    if (!/^[A-Z0-9]{2,8}$/.test(ticker)) {
+      return sendJson(res, 400, { error: 'Тикер: 2–8 символов, латиница и цифры (например RSE).' });
+    }
+    if (name.length < 2 || name.length > 60) {
+      return sendJson(res, 400, { error: 'Название: от 2 до 60 символов.' });
+    }
+    if (description.length > 500) {
+      return sendJson(res, 400, { error: 'Описание: не более 500 символов.' });
+    }
+    if (!Number.isFinite(price) || price <= 0 || price > STOCK_MAX_PRICE) {
+      return sendJson(res, 400, { error: 'Начальная цена должна быть положительным числом.' });
+    }
+    if (!Number.isFinite(growthPerHour) || growthPerHour < -0.05 || growthPerHour > 0.2) {
+      return sendJson(res, 400, { error: 'Рост в час: от -0.05 до 0.2 (то есть от -5% до +20%).' });
+    }
+    if (findStockByTicker(ticker)) {
+      return sendJson(res, 409, { error: 'Акция с таким тикером уже существует.' });
+    }
+
+    const id = createStock({
+      ticker, name, description, price, growthPerHour, createdBy: user.username,
+    });
+    return sendJson(res, 200, { ok: true, id });
+  }
+
+  const stockMatch = pathname.match(/^\/api\/stocks\/(\d+)$/);
+  if (stockMatch) {
+    const stockId = Number(stockMatch[1]);
+
+    if (req.method === 'PUT') {
+      const user = getSessionUser(cookies[SESSION_COOKIE]);
+      if (!user || user.rank_level < STOCK_ADMIN_LEVEL) {
+        return sendJson(res, 403, { error: 'Изменять акции может только администрация (уровень 95+).' });
+      }
+      const body = await readJsonBody(req);
+      const name = body.name == null ? null : String(body.name).trim();
+      const description = body.description == null ? null : String(body.description).trim();
+      const price = body.price == null ? null : Number(body.price);
+      const growthPerHour = body.growthPerHour == null ? null : Number(body.growthPerHour);
+
+      if (name !== null && (name.length < 2 || name.length > 60)) {
+        return sendJson(res, 400, { error: 'Название: от 2 до 60 символов.' });
+      }
+      if (description !== null && description.length > 500) {
+        return sendJson(res, 400, { error: 'Описание: не более 500 символов.' });
+      }
+      if (price !== null && (!Number.isFinite(price) || price <= 0 || price > STOCK_MAX_PRICE)) {
+        return sendJson(res, 400, { error: 'Цена должна быть положительным числом.' });
+      }
+      if (growthPerHour !== null && (!Number.isFinite(growthPerHour) || growthPerHour < -0.05 || growthPerHour > 0.2)) {
+        return sendJson(res, 400, { error: 'Рост в час: от -0.05 до 0.2.' });
+      }
+
+      const ok = updateStock(stockId, { name, description, price, growthPerHour });
+      if (!ok) return sendJson(res, 404, { error: 'Акция не найдена.' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'DELETE') {
+      const user = getSessionUser(cookies[SESSION_COOKIE]);
+      if (!user || user.rank_level < STOCK_ADMIN_LEVEL) {
+        return sendJson(res, 403, { error: 'Снимать акции с торгов может только администрация (уровень 95+).' });
+      }
+      const ok = removeStock(stockId);
+      if (!ok) return sendJson(res, 404, { error: 'Акция не найдена.' });
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  if (pathname === '/api/stocks/buy' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 30, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const result = buyStock(Number(body.stockId), Number(body.quantity), user);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/stocks/sell' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 30, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const result = sellStock(Number(body.stockId), Number(body.quantity), user);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/stocks/my' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    return sendJson(res, 200, listMyPortfolio(user.id));
+  }
+
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
 
   if (pathname === '/api/game/players' && req.method === 'GET') {
@@ -1168,6 +1691,7 @@ const PAGES = {
   '/register': 'register.html',
   '/account': 'account.html',
   '/market': 'market.html',
+  '/stocks': 'stocks.html',
   '/stats': 'stats.html',
   '/admin': 'admin.html',
   '/announcements': 'announcements.html',

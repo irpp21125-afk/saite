@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Рынок акций — RASEIU</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div><span class="logo-text">RASEIU</span></div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/stocks">Биржа</a>
+        <a href="/market">Торговля</a>
+        <a href="/announcements">Объявления</a>
+        <a href="/game">Сервер</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <h1>Рынок <span>акций</span></h1>
+        <p>Акции добавляет администрация. Цены растут автоматически — покупайте выгодно и продавайте дороже</p>
+      </div>
+
+      <div style="padding-bottom: 40px;">
+        <!-- Портфель -->
+        <div class="panel" style="margin-bottom: 18px;" id="portfolio-box">
+          <h3>💼 Мой портфель</h3>
+          <div id="portfolio-content">
+            <p style="color: var(--muted); font-size: 14px;">Войдите в аккаунт, чтобы видеть свои акции и прибыль.</p>
+          </div>
+        </div>
+
+        <!-- Панель администратора -->
+        <div class="panel" style="margin-bottom: 18px; display: none;" id="stock-admin-box">
+          <h3>🏦 Выпуск акций</h3>
+          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+            Доступно с уровня Руководителя (95). Акции доступны игрокам, цена растёт сама по заданной ставке.
+          </p>
+          <div class="grid grid-4" style="gap: 14px;">
+            <div class="field">
+              <label for="st-ticker">Тикер</label>
+              <input type="text" id="st-ticker" maxlength="8" placeholder="RSE">
+            </div>
+            <div class="field">
+              <label for="st-name">Название</label>
+              <input type="text" id="st-name" maxlength="60" placeholder="RASEIU Energy">
+            </div>
+            <div class="field">
+              <label for="st-price">Начальная цена, ₽</label>
+              <input type="number" id="st-price" min="1" step="1" placeholder="100">
+            </div>
+            <div class="field">
+              <label for="st-growth">Рост в час, %</label>
+              <input type="number" id="st-growth" min="-5" max="20" step="0.1" placeholder="1">
+            </div>
+          </div>
+          <div class="field">
+            <label for="st-desc">Описание компании</label>
+            <textarea id="st-desc" rows="2" maxlength="500" placeholder="Чем занимается компания..."
+              style="width:100%; padding:12px 14px; background: var(--bg-2); border:1px solid var(--border); border-radius:10px; color: var(--text); font-size:15px; font-family:inherit; resize:vertical;"></textarea>
+          </div>
+          <button class="btn btn-primary" id="st-create">Выпустить акцию</button>
+          <div id="st-msg" style="font-size:13px; margin-top:12px;"></div>
+        </div>
+
+        <!-- Таблица акций -->
+        <div class="panel">
+          <h3>📈 Котировки <span id="stocks-updated" style="font-size:12px; color: var(--muted); font-weight:400;"></span></h3>
+          <div style="overflow-x: auto;">
+            <table class="table" id="stocks-table">
+              <thead>
+                <tr>
+                  <th>Тикер</th>
+                  <th>Компания</th>
+                  <th>Цена</th>
+                  <th>Рост / час</th>
+                  <th>За 24ч</th>
+                  <th>Сделки</th>
+                </tr>
+              </thead>
+              <tbody id="stocks-body">
+                <tr><td colspan="6" style="text-align:center; color: var(--muted);">Загрузка...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <span>© <span id="footer-year">2026</span> RASEIU. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/page-stocks.js"></script>
+</body>
+</html>
