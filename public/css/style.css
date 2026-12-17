@@ -223,6 +223,21 @@ img, svg { display: block; max-width: 100%; }
 .rank-msg.ok { color: var(--green); }
 .rank-msg.err { color: var(--red); }
 
+/* Проверка игрового профиля */
+.game-verify-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.game-nick-input {
+  flex: 1;
+  min-width: 200px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+.game-nick-input:focus { outline: none; border-color: var(--accent); }
+
 /* ---------------- Кнопки ---------------- */
 
 .btn {

@@ -21,6 +21,11 @@ const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 // Ключ для интеграции с игровым сервером SA-MP.
 // Задаётся переменной окружения GAME_API_KEY на хостинге.
 const GAME_API_KEY = process.env.GAME_API_KEY || 'change-me-game-key';
+// Адрес игрового сервера для проверки профиля по нику и паролю.
+// Если не задан, игровой профиль проверяется только по наличию игрока
+// в таблице game_players (данные присылает сам игровой сервер).
+const GAME_SERVER_URL = String(process.env.GAME_SERVER_URL || '').replace(/\/+$/, '');
+const GAME_VERIFY_TIMEOUT_MS = 8000;
 
 // ---------------- Хранилище данных ----------------
 // Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
@@ -164,6 +169,12 @@ try {
     )
   `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  // Миграция: привязка игрового профиля к аккаунту сайта
+  try {
+    db.prepare('ALTER TABLE users ADD COLUMN game_nickname TEXT').run();
+  } catch {
+    /* колонка уже есть */
+  }
   // Начальные записи серверов (если таблица пуста)
   const serverCount = db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c;
   if (Number(serverCount) === 0) {
@@ -335,6 +346,7 @@ function getSessionUser(token) {
     balance: user.balance,
     created_at: user.created_at,
     rank_level: user.rank_level,
+    game_nickname: user.game_nickname || null,
     expires_at: session.expires_at
   };
 }
@@ -510,6 +522,143 @@ function upsertGamePlayer(data) {
   else jsonStore.gamePlayers.push(row);
   saveJsonStore();
   return row;
+}
+
+// ---------------- Привязка игрового профиля ----------------
+// Игрок вводит свой ник с игрового сервера (и пароль, если задан адрес
+// игрового сервера GAME_SERVER_URL). Профиль считается подтверждённым:
+//  - если задан адрес сервера — после успешного входа в игру (вход =
+//    «зашёл на сервер с таким ником и паролем»);
+//  - иначе — если такой игрок реально заходил на сервер (есть запись в game_players).
+
+// Вход игры по нику и паролю через игровой сервер.
+// Возвращает { ok: true, player? } или { ok: false, error, status? }.
+async function verifyGameLogin(nickname, password) {
+  let res;
+  try {
+    res = await fetch(`${GAME_SERVER_URL}/api/account/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Game-Key': GAME_API_KEY,
+      },
+      body: JSON.stringify({ nickname, password }),
+      signal: AbortSignal.timeout(GAME_VERIFY_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, status: 502, error: 'Игровой сервер недоступен. Попробуйте позже.' };
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (res.status === 401) {
+    return { ok: false, error: 'Неверный игровой пароль.' };
+  }
+  if (!res.ok || !data || data.ok !== true) {
+    const message = data && typeof data.error === 'string' && data.error
+      ? data.error
+      : 'Не удалось проверить игровой профиль.';
+    // Ошибки валидации/поиска игрока отдаём как есть (4xx),
+    // сбои самого игрового сервера — как 502.
+    return { ok: false, status: res.status >= 400 && res.status < 500 ? res.status : 502, error: message };
+  }
+  return { ok: true, player: (data.player && typeof data.player === 'object') ? data.player : {} };
+}
+
+function findGamePlayerByNickname(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick) return null;
+  if (db) {
+    return db.prepare('SELECT * FROM game_players WHERE nickname = ?').get(nick);
+  }
+  return (jsonStore.gamePlayers || []).find(
+    (p) => String(p.nickname).toLowerCase() === nick.toLowerCase()
+  );
+}
+
+function findUserByGameNickname(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick) return null;
+  if (db) {
+    return db.prepare('SELECT id, username FROM users WHERE game_nickname = ? COLLATE NOCASE').get(nick);
+  }
+  return (jsonStore.users || []).find(
+    (u) => String(u.game_nickname || '').toLowerCase() === nick.toLowerCase()
+  );
+}
+
+function linkGameProfile(userId, nickname, verifiedPlayer = null) {
+  const nick = String(nickname || '').trim();
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(nick)) {
+    return { error: 'Ник: 3–24 символа, латиница, цифры и «_» (например John_Doe).' };
+  }
+
+  let player = findGamePlayerByNickname(nick);
+  if (!player && verifiedPlayer) {
+    // Профиль только что подтверждён входом игры, но в game_players записи ещё нет —
+    // заводим её из ответа игрового сервера.
+    player = upsertGamePlayer({
+      nickname: verifiedPlayer.nickname || nick,
+      level: verifiedPlayer.level,
+      money: verifiedPlayer.money,
+      hoursPlayed: verifiedPlayer.hoursPlayed,
+      kills: verifiedPlayer.kills,
+      deaths: verifiedPlayer.deaths,
+      faction: verifiedPlayer.faction,
+    });
+  }
+  if (!player) {
+    return { error: 'Игрок не найден. Зайдите на игровой сервер под этим ником и повторите.' };
+  }
+
+  const owner = findUserByGameNickname(player.nickname);
+  if (owner && Number(owner.id) !== Number(userId)) {
+    return { error: 'Этот игровой профиль уже привязан к другому аккаунту.' };
+  }
+
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare('UPDATE users SET game_nickname = ? WHERE id = ?').run(player.nickname, userId);
+    db.prepare('UPDATE game_players SET user_id = ? WHERE nickname = ?').run(userId, player.nickname);
+  } else {
+    const user = findUserById(userId);
+    if (user) user.game_nickname = player.nickname;
+    if (player) player.user_id = userId;
+    saveJsonStore();
+  }
+
+  return {
+    ok: true,
+    nickname: player.nickname,
+    level: Number(player.level) || 1,
+    faction: player.faction || null,
+    linkedAt: now,
+  };
+}
+
+function unlinkGameProfile(userId) {
+  if (db) {
+    const row = db.prepare('SELECT game_nickname FROM users WHERE id = ?').get(userId);
+    db.prepare('UPDATE users SET game_nickname = NULL WHERE id = ?').run(userId);
+    if (row && row.game_nickname) {
+      db.prepare('UPDATE game_players SET user_id = NULL WHERE nickname = ?').run(row.game_nickname);
+    }
+    return true;
+  }
+  const user = findUserById(userId);
+  if (user && user.game_nickname) {
+    const nick = user.game_nickname;
+    user.game_nickname = null;
+    const p = findGamePlayerByNickname(nick);
+    if (p) p.user_id = null;
+  }
+  saveJsonStore();
+  return true;
 }
 
 function listGameServers() {
@@ -1189,6 +1338,7 @@ async function handleApi(req, res, pathname) {
         createdAt: user.created_at,
         rankLevel: user.rank_level,
         rank: rankName(user.rank_level),
+        gameNickname: user.game_nickname || null,
       },
     });
   }
@@ -1395,6 +1545,9 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
     }
+    if (!user.game_nickname) {
+      return sendJson(res, 403, { error: 'Сначала подтвердите игровой профиль — введите свой ник с игрового сервера.', code: 'GAME_PROFILE_REQUIRED' });
+    }
     if (rateLimited(req, 20, 60_000)) {
       return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
     }
@@ -1465,6 +1618,9 @@ async function handleApi(req, res, pathname) {
     const user = getSessionUser(cookies[SESSION_COOKIE]);
     if (!user) {
       return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    }
+    if (!user.game_nickname) {
+      return sendJson(res, 403, { error: 'Сначала подтвердите игровой профиль — введите свой ник с игрового сервера.', code: 'GAME_PROFILE_REQUIRED' });
     }
     if (rateLimited(req, 20, 60_000)) {
       return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
@@ -1603,6 +1759,9 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/stocks/buy' && req.method === 'POST') {
     const user = getSessionUser(cookies[SESSION_COOKIE]);
     if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (!user.game_nickname) {
+      return sendJson(res, 403, { error: 'Сначала подтвердите игровой профиль — введите свой ник с игрового сервера.', code: 'GAME_PROFILE_REQUIRED' });
+    }
     if (rateLimited(req, 30, 60_000)) {
       return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
     }
@@ -1615,6 +1774,9 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/stocks/sell' && req.method === 'POST') {
     const user = getSessionUser(cookies[SESSION_COOKIE]);
     if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (!user.game_nickname) {
+      return sendJson(res, 403, { error: 'Сначала подтвердите игровой профиль — введите свой ник с игрового сервера.', code: 'GAME_PROFILE_REQUIRED' });
+    }
     if (rateLimited(req, 30, 60_000)) {
       return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
     }
@@ -1631,6 +1793,49 @@ async function handleApi(req, res, pathname) {
   }
 
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
+
+  if (pathname === '/api/game/verify-config' && req.method === 'GET') {
+    // Нужно ли вводить пароль от игры (задан ли адрес игрового сервера)
+    return sendJson(res, 200, { requiresPassword: Boolean(GAME_SERVER_URL) });
+  }
+
+  if (pathname === '/api/game/link' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 10, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много попыток. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const nickname = String(body.nickname || '').trim();
+    const password = String(body.password || '');
+
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(nickname)) {
+      return sendJson(res, 400, { error: 'Ник: 3–24 символа, латиница, цифры и «_» (например John_Doe).' });
+    }
+
+    let verifiedPlayer = null;
+    if (GAME_SERVER_URL) {
+      if (!password) {
+        return sendJson(res, 400, { error: 'Введите пароль от игрового аккаунта.' });
+      }
+      const check = await verifyGameLogin(nickname, password);
+      if (!check.ok) {
+        return sendJson(res, check.status || 400, { error: check.error });
+      }
+      verifiedPlayer = check.player;
+    }
+
+    const result = linkGameProfile(user.id, nickname, verifiedPlayer);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/game/unlink' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    unlinkGameProfile(user.id);
+    return sendJson(res, 200, { ok: true });
+  }
 
   if (pathname === '/api/game/players' && req.method === 'GET') {
     return sendJson(res, 200, listGamePlayers());

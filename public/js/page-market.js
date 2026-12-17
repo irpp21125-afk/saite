@@ -9,6 +9,20 @@
     return Boolean(currentUser);
   }
 
+  // Торговля открыта только после подтверждения игрового профиля
+  function isTradeAllowed() {
+    return Boolean(currentUser && currentUser.gameNickname);
+  }
+
+  function updateCreateBox() {
+    const createBox = document.getElementById('market-create-btn-box');
+    if (createBox) createBox.style.display = isTradeAllowed() ? 'block' : 'none';
+    if (!isTradeAllowed()) {
+      const form = document.getElementById('market-create-box');
+      if (form) form.style.display = 'none';
+    }
+  }
+
   function fmtPrice(value) {
     return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Number(value) || 0) + ' ₽';
   }
@@ -44,8 +58,7 @@
       const res = await fetch('/api/market/listings');
       const items = await res.json();
 
-      const createBox = document.getElementById('market-create-btn-box');
-      if (createBox) createBox.style.display = isLoggedIn() ? 'block' : 'none';
+      updateCreateBox();
 
       if (!items.length) {
         list.innerHTML = `
@@ -74,9 +87,11 @@
                 <div class="market-date">${fmtDate(l.created_at)}</div>
                 ${mine
                   ? `<button class="btn btn-sm btn-danger-ghost btn-block" data-action="market-remove" data-id="${Number(l.id)}">🗑️ Снять с продажи</button>`
-                  : (isLoggedIn()
+                  : (isTradeAllowed()
                       ? `<button class="btn btn-sm btn-primary btn-block" data-action="market-buy" data-id="${Number(l.id)}" data-price="${Number(l.price)}">🛒 Купить</button>`
-                      : `<a href="/login?redirect=/market" class="btn btn-sm btn-outline btn-block">Войдите, чтобы купить</a>`)}
+                      : (isLoggedIn()
+                          ? `<button class="btn btn-sm btn-outline btn-block" data-action="scroll-verify">🔒 Привяжите игровой профиль</button>`
+                          : `<a href="/login?redirect=/market" class="btn btn-sm btn-outline btn-block">Войдите, чтобы купить</a>`))}
               </div>`;
           }).join('')}
         </div>`;
@@ -86,6 +101,11 @@
   }
 
   function openForm() {
+    if (!isTradeAllowed()) {
+      const box = document.getElementById('game-verify-box');
+      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     editingId = null;
     document.getElementById('market-create-box').style.display = 'block';
     document.getElementById('market-form-title').textContent = '➕ Новое объявление';
@@ -102,7 +122,7 @@
   function closeForm() {
     editingId = null;
     document.getElementById('market-create-box').style.display = 'none';
-    document.getElementById('market-create-btn-box').style.display = isLoggedIn() ? 'block' : 'none';
+    updateCreateBox();
     document.getElementById('mk-msg').textContent = '';
   }
 
@@ -187,6 +207,12 @@
     if (e.target.closest('#mk-cancel')) return closeForm();
     if (e.target.closest('#mk-save')) return saveListing();
   });
+
+  // Привязка/отвязка игрового профиля — перерисовать доступ к торговле
+  window.onGameProfileLinked = () => {
+    updateCreateBox();
+    loadListings();
+  };
 
   window.addEventListener('load', () => {
     loadCategories();

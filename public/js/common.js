@@ -37,8 +37,148 @@ function initActionDelegation() {
       case 'set-my-rank':
         setMyRank();
         break;
+      case 'game-link':
+        linkGameProfile();
+        break;
+      case 'game-unlink':
+        unlinkGameProfile();
+        break;
+      case 'scroll-verify': {
+        const box = document.getElementById('game-verify-box');
+        if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        break;
+      }
     }
   });
+
+  // Enter в полях привязки игрового профиля — отправить проверку
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target) return;
+    if (e.target.id === 'game-nick-input' || e.target.id === 'game-password-input') {
+      e.preventDefault();
+      linkGameProfile();
+    }
+  });
+}
+
+// ---------------- Проверка игрового профиля ----------------
+// Торговля на рынке доступна только после привязки ника с игрового сервера.
+// Если задан адрес игрового сервера (GAME_SERVER_URL), сайт проверяет профиль
+// через вход в игру: ник + игровой пароль. Иначе — по наличию игрока в игре.
+
+let gameVerifyConfig = null;
+
+async function loadGameVerifyConfig() {
+  if (gameVerifyConfig) return gameVerifyConfig;
+  try {
+    const res = await apiFetch(`${CONFIG.apiUrl}/game/verify-config`);
+    gameVerifyConfig = await res.json();
+  } catch {
+    gameVerifyConfig = { requiresPassword: false };
+  }
+  return gameVerifyConfig;
+}
+
+async function renderGameVerify() {
+  const box = document.getElementById('game-verify-content');
+  if (!box) return;
+
+  if (!currentUser) {
+    box.innerHTML = `
+      <p style="color: var(--muted); font-size: 14px;">
+        Войдите в аккаунт, чтобы привязать игровой профиль — без него торговля на рынке закрыта.
+      </p>
+      <a href="/login?redirect=/market" class="btn btn-sm btn-outline" style="margin-top: 12px;">Войти</a>`;
+    return;
+  }
+
+  if (currentUser.gameNickname) {
+    box.innerHTML = `
+      <div class="game-verify-row">
+        <span class="status on">Подтверждён</span>
+        <strong>${escapeHtml(currentUser.gameNickname)}</strong>
+        <span style="color: var(--muted); font-size: 13px;">— торговля доступна</span>
+        <button class="btn btn-sm btn-ghost" data-action="game-unlink">Отвязать</button>
+      </div>`;
+    return;
+  }
+
+  const config = await loadGameVerifyConfig();
+  const requiresPassword = Boolean(config && config.requiresPassword);
+
+  box.innerHTML = `
+    <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 12px;">
+      ${requiresPassword
+        ? 'Чтобы торговать, подтвердите игровой профиль: введите ник и пароль, с которыми вы входите на игровой сервер RASEIU. Сайт проверит вход в игру и привяжет профиль.'
+        : 'Чтобы торговать, подтвердите игровой профиль: введите ник, с которым вы заходите на игровой сервер RASEIU. Профиль должен существовать в игре.'}
+    </p>
+    <div class="game-verify-row">
+      <input type="text" id="game-nick-input" maxlength="24" placeholder="Например: John_Doe" autocomplete="off" class="game-nick-input">
+      ${requiresPassword
+        ? '<input type="password" id="game-password-input" maxlength="64" placeholder="Пароль от игры" autocomplete="off" class="game-nick-input">'
+        : ''}
+      <button class="btn btn-sm btn-primary" data-action="game-link">Проверить профиль</button>
+    </div>
+    <div id="game-verify-msg" class="rank-msg"></div>`;
+}
+
+async function linkGameProfile() {
+  const input = document.getElementById('game-nick-input');
+  const passwordInput = document.getElementById('game-password-input');
+  const msg = document.getElementById('game-verify-msg');
+  if (!input) return;
+  const nickname = input.value.trim();
+  const password = passwordInput ? passwordInput.value : '';
+
+  if (!nickname) {
+    if (msg) {
+      msg.textContent = 'Введите ник с игрового сервера.';
+      msg.className = 'rank-msg err';
+    }
+    return;
+  }
+
+  if (msg) {
+    msg.textContent = 'Проверка...';
+    msg.className = 'rank-msg';
+  }
+
+  try {
+    const res = await apiFetch(`${CONFIG.apiUrl}/game/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname, password }),
+    });
+    const data = await res.json();
+
+    if (res.ok) {
+      if (msg) {
+        msg.textContent = `Профиль ${data.nickname} подтверждён`;
+        msg.className = 'rank-msg ok';
+      }
+      await loadCurrentUser();
+    } else if (msg) {
+      msg.textContent = data.error || 'Ошибка проверки';
+      msg.className = 'rank-msg err';
+    }
+  } catch {
+    if (msg) {
+      msg.textContent = 'Сервер недоступен';
+      msg.className = 'rank-msg err';
+    }
+  }
+}
+
+async function unlinkGameProfile() {
+  if (!confirm('Отвязать игровой профиль? Торговля станет недоступна.')) return;
+  try {
+    const res = await apiFetch(`${CONFIG.apiUrl}/game/unlink`, { method: 'POST' });
+    if (res.ok) {
+      await loadCurrentUser();
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 // ---------------- Зимний снегопад ----------------
@@ -260,6 +400,10 @@ async function loadCurrentUser() {
   updateHeaderAuth();
   updateAccountPage();
   try { renderSidebarNav(); } catch (e) { console.error('renderSidebarNav:', e); }
+  renderGameVerify().catch((e) => console.error('renderGameVerify:', e));
+  if (typeof window.onGameProfileLinked === 'function') {
+    try { window.onGameProfileLinked(); } catch (e) { console.error('onGameProfileLinked:', e); }
+  }
 
   // Уже авторизован — нечего делать на формах входа/регистрации
   const path = window.location.pathname;
