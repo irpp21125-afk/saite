@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 /**
  * Сайт сервера RASEIU (GTA).
