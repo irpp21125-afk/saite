@@ -308,6 +308,7 @@ function renderSidebarNav() {
     { href: '/market', icon: '🛒', label: 'Торговая площадка' },
     { group: 'Аккаунт' },
     { href: '/account', icon: '👤', label: 'Личный кабинет' },
+    { href: '/donate', icon: '💳', label: 'Пополнить баланс' },
   ];
 
   if (isStaff) {
@@ -469,7 +470,7 @@ function updateAccountPage() {
         <div class="card balance-card" style="margin-top: 18px;">
           <div class="label">Баланс</div>
           <div class="value">${balance}</div>
-          <div class="note">Пополнение в разработке</div>
+          <a href="/donate" class="btn btn-primary btn-block" style="margin-top: 14px;">💳 Пополнить баланс</a>
         </div>
       </div>
 

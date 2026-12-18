@@ -26,6 +26,9 @@ const GAME_API_KEY = process.env.GAME_API_KEY || 'change-me-game-key';
 // в таблице game_players (данные присылает сам игровой сервер).
 const GAME_SERVER_URL = String(process.env.GAME_SERVER_URL || '').replace(/\/+$/, '');
 const GAME_VERIFY_TIMEOUT_MS = 8000;
+// Автодонат: платёжный шлюз (если не задан — работает тестовый режим оплаты)
+const PAYMENT_PROVIDER_URL = String(process.env.PAYMENT_PROVIDER_URL || '').replace(/\/+$/, '');
+const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || GAME_API_KEY;
 
 // ---------------- Хранилище данных ----------------
 // Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
@@ -168,6 +171,27 @@ try {
       created_at TEXT NOT NULL
     )
   `);
+  // Автодонат: заказы на пополнение баланса и покупку донат-товаров
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS donate_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      username TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      package_id TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      amount_rub REAL NOT NULL,
+      credit_amount REAL NOT NULL,
+      game_nickname TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      provider TEXT NOT NULL DEFAULT 'test',
+      sync_status TEXT NOT NULL DEFAULT 'none',
+      sync_error TEXT,
+      created_at TEXT NOT NULL,
+      paid_at TEXT,
+      synced_at TEXT
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   // Миграция: привязка игрового профиля к аккаунту сайта
   try {
@@ -198,6 +222,7 @@ try {
       jsonStore.stocks ||= [];
       jsonStore.stockHoldings ||= [];
       jsonStore.stockTrades ||= [];
+      jsonStore.donateOrders ||= [];
       jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
     } else {
       jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
@@ -206,6 +231,7 @@ try {
       jsonStore.stocks = [];
       jsonStore.stockHoldings = [];
       jsonStore.stockTrades = [];
+      jsonStore.donateOrders = [];
     }
   } catch (fileErr) {
     console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
@@ -215,6 +241,7 @@ try {
     jsonStore.stocks = [];
     jsonStore.stockHoldings = [];
     jsonStore.stockTrades = [];
+    jsonStore.donateOrders = [];
   }
 }
 
@@ -1177,6 +1204,332 @@ function listMyPortfolio(userId) {
   return { holdings, trades };
 }
 
+// ---------------- Автодонат ----------------
+// Пополнение баланса сайта (₽ для рынка/акций) и донат-пакеты игровых денег.
+// Если PAYMENT_PROVIDER_URL не задан — заказы подтверждаются в тестовом режиме.
+// Донат игровых денег синхронизируется с игрой: локально в game_players.money
+// и через API игрового сервера (GAME_SERVER_URL) либо через очередь
+// /api/game/donations, которую забирает игровой сервер.
+
+const DONATE_MIN_RUB = 50;
+const DONATE_MAX_RUB = 50000;
+
+const DONATE_BALANCE_PACKAGES = [
+  { id: 'bal-100', rub: 100 },
+  { id: 'bal-250', rub: 250 },
+  { id: 'bal-500', rub: 500 },
+  { id: 'bal-1000', rub: 1000 },
+  { id: 'bal-2500', rub: 2500 },
+  { id: 'bal-5000', rub: 5000 },
+];
+
+const DONATE_GAME_PACKAGES = [
+  { id: 'gm-50', rub: 50, amount: 1_000_000, title: '1 000 000 игровых $' },
+  { id: 'gm-100', rub: 100, amount: 2_200_000, title: '2 200 000 игровых $' },
+  { id: 'gm-250', rub: 250, amount: 6_000_000, title: '6 000 000 игровых $' },
+  { id: 'gm-500', rub: 500, amount: 13_000_000, title: '13 000 000 игровых $' },
+  { id: 'gm-1000', rub: 1000, amount: 28_000_000, title: '28 000 000 игровых $' },
+  { id: 'gm-2500', rub: 2500, amount: 75_000_000, title: '75 000 000 игровых $' },
+];
+
+// Бонус к пополнению баланса сайта в зависимости от суммы
+function balanceBonusPercent(rub) {
+  const v = Number(rub) || 0;
+  if (v >= 25000) return 15;
+  if (v >= 10000) return 12;
+  if (v >= 5000) return 10;
+  if (v >= 2500) return 8;
+  if (v >= 1000) return 5;
+  if (v >= 500) return 3;
+  return 0;
+}
+
+function getDonatePackages() {
+  return {
+    minRub: DONATE_MIN_RUB,
+    maxRub: DONATE_MAX_RUB,
+    testMode: !PAYMENT_PROVIDER_URL,
+    balance: DONATE_BALANCE_PACKAGES.map((p) => {
+      const bonusPercent = balanceBonusPercent(p.rub);
+      return {
+        id: p.id,
+        rub: p.rub,
+        bonusPercent,
+        credit: roundMoney(p.rub * (1 + bonusPercent / 100)),
+      };
+    }),
+    game: DONATE_GAME_PACKAGES.map((p) => ({ ...p })),
+  };
+}
+
+function getDonateOrder(id) {
+  const oid = Number(id);
+  if (!Number.isInteger(oid) || oid <= 0) return null;
+  if (db) return db.prepare('SELECT * FROM donate_orders WHERE id = ?').get(oid) || null;
+  return (jsonStore.donateOrders || []).find((o) => Number(o.id) === oid) || null;
+}
+
+function listDonateOrders(userId, limit = 50) {
+  const uid = Number(userId);
+  if (db) {
+    return db.prepare('SELECT * FROM donate_orders WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(uid, limit);
+  }
+  return (jsonStore.donateOrders || [])
+    .filter((o) => Number(o.user_id) === uid)
+    .slice()
+    .reverse()
+    .slice(0, limit);
+}
+
+function publicOrder(o) {
+  if (!o) return null;
+  return {
+    id: Number(o.id),
+    kind: o.kind,
+    packageId: o.package_id,
+    title: o.title,
+    amountRub: Number(o.amount_rub),
+    creditAmount: Number(o.credit_amount),
+    gameNickname: o.game_nickname || null,
+    status: o.status,
+    provider: o.provider,
+    syncStatus: o.sync_status || 'none',
+    syncError: o.sync_error || null,
+    createdAt: o.created_at,
+    paidAt: o.paid_at || null,
+    syncedAt: o.synced_at || null,
+  };
+}
+
+function refreshUserSummary(userId) {
+  const u = findUserById(userId);
+  if (!u) return null;
+  return {
+    id: u.id,
+    username: u.username,
+    balance: u.balance,
+    gameNickname: u.game_nickname || null,
+  };
+}
+
+function setDonateSync(orderId, status, error) {
+  const now = new Date().toISOString();
+  const syncedAt = status === 'synced' ? now : null;
+  if (db) {
+    db.prepare('UPDATE donate_orders SET sync_status = ?, sync_error = ?, synced_at = COALESCE(?, synced_at) WHERE id = ?')
+      .run(status, error || null, syncedAt, Number(orderId));
+  } else {
+    const o = getDonateOrder(orderId);
+    if (o) {
+      o.sync_status = status;
+      o.sync_error = error || null;
+      if (syncedAt) o.synced_at = syncedAt;
+      saveJsonStore();
+    }
+  }
+}
+
+// Отправка начисления игровых денег на игровой сервер (если задан GAME_SERVER_URL)
+async function pushDonationToGame(order) {
+  if (!GAME_SERVER_URL) return { synced: false, error: null };
+  let res;
+  try {
+    res = await fetch(`${GAME_SERVER_URL}/api/account/credit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Game-Key': GAME_API_KEY,
+      },
+      body: JSON.stringify({
+        nickname: order.game_nickname,
+        amount: Number(order.credit_amount),
+        orderId: Number(order.id),
+        reason: 'donate',
+      }),
+      signal: AbortSignal.timeout(GAME_VERIFY_TIMEOUT_MS),
+    });
+  } catch {
+    setDonateSync(order.id, 'pending', 'Игровой сервер недоступен');
+    return { synced: false, error: 'Игровой сервер недоступен' };
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (res.ok && data && data.ok === true) {
+    setDonateSync(order.id, 'synced', null);
+    return { synced: true };
+  }
+  const message = (data && typeof data.error === 'string' && data.error) || `HTTP ${res.status}`;
+  setDonateSync(order.id, 'pending', message);
+  return { synced: false, error: message };
+}
+
+async function createDonateOrder(user, body) {
+  const kind = body.kind === 'game_money' ? 'game_money' : (body.kind === 'balance' ? 'balance' : null);
+  if (!kind) return { status: 400, error: 'Неизвестный тип заказа.' };
+
+  let packageId;
+  let title;
+  let amountRub;
+  let creditAmount;
+  let gameNickname = null;
+
+  if (kind === 'balance') {
+    const pkgId = String(body.packageId || '').trim();
+    if (pkgId) {
+      const pkg = DONATE_BALANCE_PACKAGES.find((p) => p.id === pkgId);
+      if (!pkg) return { status: 400, error: 'Пакет пополнения не найден.' };
+      packageId = pkg.id;
+      amountRub = pkg.rub;
+      const bonusPercent = balanceBonusPercent(pkg.rub);
+      creditAmount = roundMoney(pkg.rub * (1 + bonusPercent / 100));
+      title = `Пополнение баланса на ${pkg.rub} ₽${bonusPercent ? ` (+${bonusPercent}% бонус)` : ''}`;
+    } else {
+      amountRub = Math.round(Number(body.amountRub));
+      if (!Number.isFinite(amountRub) || amountRub < DONATE_MIN_RUB || amountRub > DONATE_MAX_RUB) {
+        return { status: 400, error: `Сумма пополнения: от ${DONATE_MIN_RUB} до ${DONATE_MAX_RUB} ₽.` };
+      }
+      const bonusPercent = balanceBonusPercent(amountRub);
+      creditAmount = roundMoney(amountRub * (1 + bonusPercent / 100));
+      packageId = 'custom';
+      title = `Пополнение баланса на ${amountRub} ₽${bonusPercent ? ` (+${bonusPercent}% бонус)` : ''}`;
+    }
+  } else {
+    const pkgId = String(body.packageId || '').trim();
+    const pkg = DONATE_GAME_PACKAGES.find((p) => p.id === pkgId);
+    if (!pkg) return { status: 400, error: 'Донат-пакет не найден.' };
+    if (!user.game_nickname) {
+      return {
+        status: 403,
+        code: 'GAME_PROFILE_REQUIRED',
+        error: 'Сначала подтвердите игровой профиль — донат зачисляется на игровой аккаунт.',
+      };
+    }
+    packageId = pkg.id;
+    amountRub = pkg.rub;
+    creditAmount = pkg.amount;
+    gameNickname = user.game_nickname;
+    title = pkg.title;
+  }
+
+  const now = new Date().toISOString();
+  const provider = PAYMENT_PROVIDER_URL ? 'gateway' : 'test';
+  let orderId;
+
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO donate_orders
+        (user_id, username, kind, package_id, title, amount_rub, credit_amount, game_nickname, status, provider, sync_status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'none', ?)
+    `).run(user.id, user.username, kind, packageId, title, amountRub, creditAmount, gameNickname, provider, now);
+    orderId = Number(info.lastInsertRowid);
+  } else {
+    const orders = (jsonStore.donateOrders ||= []);
+    orderId = orders.reduce((m, o) => Math.max(m, Number(o.id) || 0), 0) + 1;
+    orders.push({
+      id: orderId,
+      user_id: user.id,
+      username: user.username,
+      kind,
+      package_id: packageId,
+      title,
+      amount_rub: amountRub,
+      credit_amount: creditAmount,
+      game_nickname: gameNickname,
+      status: 'pending',
+      provider,
+      sync_status: 'none',
+      sync_error: null,
+      created_at: now,
+      paid_at: null,
+      synced_at: null,
+    });
+    saveJsonStore();
+  }
+
+  let order = getDonateOrder(orderId);
+
+  // Платёжный шлюз не подключён — подтверждаем оплату в тестовом режиме
+  if (!PAYMENT_PROVIDER_URL) {
+    order = await completeDonateOrder(orderId);
+    return { ok: true, testMode: true, order: publicOrder(order), user: refreshUserSummary(user.id) };
+  }
+
+  const paymentUrl = `${PAYMENT_PROVIDER_URL}/pay?orderId=${orderId}&amount=${amountRub}&currency=RUB`;
+  return { ok: true, testMode: false, order: publicOrder(order), paymentUrl };
+}
+
+// Подтверждение оплаты заказа (вызывается тестовым режимом или вебхуком шлюза)
+async function completeDonateOrder(orderId) {
+  const id = Number(orderId);
+  let order = getDonateOrder(id);
+  if (!order) return null;
+  if (order.status === 'paid') return order;
+
+  const now = new Date().toISOString();
+  if (db) {
+    const info = db.prepare("UPDATE donate_orders SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'").run(now, id);
+    if (Number(info.changes) === 0) return getDonateOrder(id);
+  } else {
+    order.status = 'paid';
+    order.paid_at = now;
+  }
+
+  if (order.kind === 'balance') {
+    // Пополнение баланса сайта (₽) — тратится на рынке и бирже
+    if (db) {
+      db.prepare('UPDATE users SET balance = balance + ? WHERE id = ?')
+        .run(Number(order.credit_amount), Number(order.user_id));
+    } else {
+      const u = findUserById(order.user_id);
+      if (u) u.balance = roundMoney(Number(u.balance) + Number(order.credit_amount));
+    }
+  } else if (order.kind === 'game_money') {
+    // Зачисление игровых денег на привязанный игровой профиль
+    if (db) {
+      db.prepare('UPDATE game_players SET money = money + ? WHERE nickname = ?')
+        .run(Math.round(Number(order.credit_amount)), order.game_nickname);
+      db.prepare("UPDATE donate_orders SET sync_status = 'pending' WHERE id = ?").run(id);
+    } else {
+      const p = findGamePlayerByNickname(order.game_nickname);
+      if (p) p.money = Math.round(Number(p.money) + Number(order.credit_amount));
+      order.sync_status = 'pending';
+    }
+  }
+
+  if (!db) saveJsonStore();
+  order = getDonateOrder(id);
+
+  // Если задан игровой сервер — сразу пушим начисление в игру
+  if (order && order.kind === 'game_money' && GAME_SERVER_URL) {
+    const pushed = await pushDonationToGame(order);
+    if (pushed.synced) order = getDonateOrder(id);
+  }
+  return order;
+}
+
+// Очередь начислений, которые игровой сервер ещё не забрал
+function listPendingDonations() {
+  if (db) {
+    return db.prepare("SELECT * FROM donate_orders WHERE kind = 'game_money' AND status = 'paid' AND sync_status = 'pending' ORDER BY id").all();
+  }
+  return (jsonStore.donateOrders || []).filter(
+    (o) => o.kind === 'game_money' && o.status === 'paid' && o.sync_status === 'pending'
+  );
+}
+
+function ackDonation(id) {
+  const order = getDonateOrder(id);
+  if (!order || order.kind !== 'game_money' || order.status !== 'paid') return false;
+  setDonateSync(order.id, 'synced', null);
+  return true;
+}
+
 function parseCookies(req) {
   const out = {};
   const header = req.headers.cookie;
@@ -1792,6 +2145,70 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, listMyPortfolio(user.id));
   }
 
+  // ---------------- Автодонат ----------------
+
+  if (pathname === '/api/donate/packages' && req.method === 'GET') {
+    return sendJson(res, 200, getDonatePackages());
+  }
+
+  if (pathname === '/api/donate/order' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 15, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const result = await createDonateOrder(user, body);
+    if (result.error) {
+      return sendJson(res, result.status || 400, { error: result.error, code: result.code });
+    }
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/donate/history' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    return sendJson(res, 200, listDonateOrders(user.id).map(publicOrder));
+  }
+
+  const donateOrderMatch = pathname.match(/^\/api\/donate\/order\/(\d+)$/);
+  if (donateOrderMatch && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    const order = getDonateOrder(Number(donateOrderMatch[1]));
+    if (!order) return sendJson(res, 404, { error: 'Заказ не найден.' });
+    if (Number(order.user_id) !== Number(user.id) && user.rank_level < 95) {
+      return sendJson(res, 403, { error: 'Доступ запрещён.' });
+    }
+    return sendJson(res, 200, publicOrder(order));
+  }
+
+  if (pathname === '/api/donate/webhook' && req.method === 'POST') {
+    // Уведомление платёжного шлюза об оплате заказа.
+    // Секрет: заголовок X-Payment-Secret или ?secret= (PAYMENT_WEBHOOK_SECRET).
+    const url = new URL(req.url, 'http://localhost');
+    const provided = String(req.headers['x-payment-secret'] || url.searchParams.get('secret') || '');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(PAYMENT_WEBHOOK_SECRET);
+    if (!a.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return sendJson(res, 401, { error: 'Неверный секрет вебхука.' });
+    }
+    const body = await readJsonBody(req);
+    const orderId = Number(body.orderId ?? body.order_id ?? body.id);
+    const status = String(body.status || 'paid').toLowerCase();
+    const order = getDonateOrder(orderId);
+    if (!order) return sendJson(res, 404, { error: 'Заказ не найден.' });
+    if (status !== 'paid' && status !== 'success' && status !== 'succeeded') {
+      return sendJson(res, 200, { ok: true, status: 'ignored' });
+    }
+    if (Number.isFinite(Number(body.amount)) && Number(body.amount) > 0
+      && Math.abs(Number(body.amount) - Number(order.amount_rub)) > 0.01) {
+      return sendJson(res, 400, { error: 'Сумма не совпадает с заказом.' });
+    }
+    const done = await completeDonateOrder(orderId);
+    return sendJson(res, 200, { ok: true, order: publicOrder(done) });
+  }
+
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
 
   if (pathname === '/api/game/login' && req.method === 'POST') {
@@ -1890,6 +2307,33 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, listGamePlayers());
   }
 
+  if (pathname === '/api/game/donations' && req.method === 'GET') {
+    // Очередь несинхронизированных донатов: игровой сервер забирает её
+    // и начисляет деньги игрокам (запрос с X-Game-Key).
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    const pending = listPendingDonations().map((o) => ({
+      id: Number(o.id),
+      nickname: o.game_nickname,
+      amount: Number(o.credit_amount),
+      orderId: Number(o.id),
+      createdAt: o.paid_at || o.created_at,
+    }));
+    return sendJson(res, 200, pending);
+  }
+
+  const donationAckMatch = pathname.match(/^\/api\/game\/donations\/(\d+)\/ack$/);
+  if (donationAckMatch && req.method === 'POST') {
+    // Подтверждение: игровой сервер зачислил деньги игроку.
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    const ok = ackDonation(Number(donationAckMatch[1]));
+    if (!ok) return sendJson(res, 404, { error: 'Начисление не найдено.' });
+    return sendJson(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/game/servers' && req.method === 'GET') {
     return sendJson(res, 200, listGameServers());
   }
@@ -1946,6 +2390,7 @@ const PAGES = {
   '/account': 'account.html',
   '/market': 'market.html',
   '/stocks': 'stocks.html',
+  '/donate': 'donate.html',
   '/stats': 'stats.html',
   '/admin': 'admin.html',
   '/announcements': 'announcements.html',

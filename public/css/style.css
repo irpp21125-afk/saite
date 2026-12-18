@@ -985,11 +985,94 @@ body::after {
 .stock-summary-label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 1.5px; }
 .stock-summary-value { font-family: var(--font-head); font-size: 24px; line-height: 1.2; }
 
+/* ---------------- Автодонат ---------------- */
+
+.donate-balance-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.donate-balance-label {
+  color: var(--muted);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+}
+.donate-balance-value {
+  font-family: var(--font-head);
+  font-size: 32px;
+  line-height: 1.15;
+  color: var(--yellow);
+}
+
+.donate-test-note {
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  background: rgba(201, 236, 255, 0.08);
+  border: 1px solid rgba(201, 236, 255, 0.35);
+  color: var(--yellow);
+}
+
+.donate-hint { color: var(--muted); font-size: 13.5px; margin-bottom: 16px; }
+
+.donate-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.donate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 16px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-align: center;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.donate-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.donate-card-sum {
+  font-family: var(--font-head);
+  font-size: 24px;
+  color: var(--yellow);
+  line-height: 1.1;
+}
+.donate-card-sum.game { color: var(--green); }
+.donate-card-bonus {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--green);
+}
+.donate-card-bonus.muted { color: var(--muted); font-weight: 600; }
+.donate-card-credit { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.donate-card-credit strong { color: var(--text); }
+
+.donate-custom {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.donate-custom .field { flex: 1 1 220px; max-width: 320px; margin-bottom: 0; }
+.donate-custom-hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
+
+.donate-msg { font-size: 13.5px; margin-top: 12px; min-height: 18px; }
+.donate-msg.ok { color: var(--green); }
+.donate-msg.err { color: var(--red); }
+
 /* ---------------- Адаптивность ---------------- */
 
 @media (max-width: 960px) {
   .grid-4 { grid-template-columns: repeat(2, 1fr); }
   .grid-3 { grid-template-columns: repeat(2, 1fr); }
+  .donate-grid { grid-template-columns: repeat(2, 1fr); }
   .stats-strip { grid-template-columns: repeat(2, 1fr); }
   .account-grid { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr 1fr; }
@@ -1002,6 +1085,7 @@ body::after {
   .hero { padding: 60px 0 110px; }
   .hero-tree { width: 120px; bottom: 12px; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  .donate-grid { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr; }
   .news-card { flex-direction: column; }
   .section { padding: 44px 0; }

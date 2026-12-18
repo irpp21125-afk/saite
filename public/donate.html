@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Автодонат — RASEIU</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="logo">
+        <svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc93c"/>
+              <stop offset="1" stop-color="#ff5e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#logo-g)"/>
+          <circle cx="32" cy="24" r="10" fill="#fff3d6" opacity=".9"/>
+          <path d="M29 58 C29 46 27 38 31 28 L35 28 C33 38 33 46 35 58 Z" fill="#201409"/>
+          <g fill="#201409" transform="translate(33,27)">
+            <path d="M0 0 C-8 -6 -18 -5 -23 1 C-14 -2 -7 -1 -1 4 Z"/>
+            <path d="M0 0 C8 -6 18 -5 23 1 C14 -2 7 -1 1 4 Z"/>
+            <path d="M0 0 C-6 -9 -3 -18 2 -22 C0 -14 1 -7 3 -2 Z"/>
+          </g>
+        </svg>
+        <div><span class="logo-text">RASEIU</span></div>
+      </a>
+
+      <nav class="nav">
+        <a href="/">Главная</a>
+        <a href="/donate">Донат</a>
+        <a href="/stocks">Биржа</a>
+        <a href="/market">Торговля</a>
+        <a href="/announcements">Объявления</a>
+        <a href="/game">Сервер</a>
+        <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Форум<span class="ext">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <h1>Авто<span>донат</span></h1>
+        <p>Пополняй баланс сайта и покупай игровые деньги — всё синхронизируется с игровым сервером</p>
+      </div>
+
+      <div style="padding-bottom: 40px;">
+        <!-- Текущий баланс -->
+        <div class="panel donate-balance-panel" style="margin-bottom: 18px;">
+          <div>
+            <div class="donate-balance-label">Баланс аккаунта</div>
+            <div class="donate-balance-value" id="donate-balance">—</div>
+          </div>
+          <a href="/market" class="btn btn-sm btn-outline">🛒 На торговую площадку</a>
+        </div>
+
+        <!-- Тестовый режим оплаты -->
+        <div class="donate-test-note" id="donate-test-note" style="display: none;">
+          ⚠️ Платёжный шлюз не подключён — оплата работает в тестовом режиме: заказ подтверждается сразу.
+        </div>
+
+        <!-- Проверка игрового профиля (нужна для донат-пакетов игровых денег) -->
+        <div class="panel" id="game-verify-box" style="margin-bottom: 18px;">
+          <h3>🎮 Проверка игрового профиля</h3>
+          <div id="game-verify-content"><p style="color: var(--muted); font-size: 14px;">Загрузка...</p></div>
+        </div>
+
+        <!-- Пополнение баланса сайта -->
+        <div class="panel" style="margin-bottom: 18px;">
+          <h3>💳 Пополнение баланса сайта</h3>
+          <p class="donate-hint">
+            Рубли на балансе аккаунта — ими оплачиваются товары на торговой площадке и покупка акций на бирже.
+            Чем крупнее сумма, тем больше бонус.
+          </p>
+          <div class="donate-grid" id="donate-balance-grid">
+            <div class="empty"><div class="big">⏳</div><h3>Загрузка пакетов...</h3></div>
+          </div>
+
+          <div class="donate-custom">
+            <div class="field">
+              <label for="donate-custom-amount">Своя сумма, ₽</label>
+              <input type="number" id="donate-custom-amount" min="50" max="50000" step="50" placeholder="Например: 750">
+            </div>
+            <button class="btn btn-primary" id="donate-custom-btn">Пополнить</button>
+          </div>
+          <div class="donate-custom-hint" id="donate-custom-hint"></div>
+          <div id="donate-balance-msg" class="donate-msg"></div>
+        </div>
+
+        <!-- Донат-товары: игровые деньги -->
+        <div class="panel" style="margin-bottom: 18px;">
+          <h3>💵 Донат-товары · игровые деньги</h3>
+          <p class="donate-hint">
+            Пакеты игровых денег зачисляются на ваш игровой аккаунт (ник привязывается выше)
+            и синхронизируются с игровым сервером.
+          </p>
+          <div class="donate-grid" id="donate-game-grid">
+            <div class="empty"><div class="big">⏳</div><h3>Загрузка пакетов...</h3></div>
+          </div>
+          <div id="donate-game-msg" class="donate-msg"></div>
+        </div>
+
+        <!-- История операций -->
+        <div class="panel">
+          <h3>🧾 История операций</h3>
+          <div id="donate-history">
+            <p style="color: var(--muted); font-size: 14px;">Войдите в аккаунт, чтобы видеть историю пополнений.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <span>© <span id="footer-year">2026</span> RASEIU. Не связан с Rockstar Games.</span>
+        <span>Сайт сообщества</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/page-donate.js"></script>
+</body>
+</html>
