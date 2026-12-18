@@ -57,7 +57,7 @@
 
       body.innerHTML = stocks.map((s) => {
         const growth = Number(s.growthPerHour) * 100;
-        const canTrade = Boolean(currentUser);
+        const canTrade = Boolean(currentUser && currentUser.gameNickname);
         return `
         <tr>
           <td><strong class="stock-ticker">${escapeHtml(s.ticker)}</strong></td>
@@ -75,7 +75,9 @@
                 <button class="btn btn-sm btn-primary" data-action="stock-buy" data-id="${Number(s.id)}">Купить</button>
                 <button class="btn btn-sm btn-ghost" data-action="stock-sell" data-id="${Number(s.id)}">Продать</button>
                 ${isAdmin() ? `<button class="btn btn-sm btn-danger-ghost" data-action="stock-remove" data-id="${Number(s.id)}">🗑️</button>` : ''}
-              </div>` : '<a href="/login?redirect=/stocks" class="btn btn-sm btn-outline">Войти</a>'}
+              </div>` : (currentUser
+                ? `<button class="btn btn-sm btn-outline" data-action="scroll-verify">🔒 Привяжите игровой профиль</button>`
+                : '<a href="/login?redirect=/stocks" class="btn btn-sm btn-outline">Войти</a>')}
           </td>
         </tr>`;
       }).join('');
@@ -160,6 +162,12 @@
   }
 
   async function trade(kind, stockId) {
+    if (!currentUser || !currentUser.gameNickname) {
+      alert('Сначала подтвердите игровой профиль.');
+      const box = document.getElementById('game-verify-box');
+      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     const qty = getQty(stockId);
     if (qty === null) return;
     const stock = stocks.find((s) => Number(s.id) === Number(stockId));
@@ -253,6 +261,11 @@
     }
     if (e.target.closest('#st-create')) return createStock();
   });
+
+  window.onGameProfileLinked = () => {
+    loadStocks();
+    loadPortfolio();
+  };
 
   window.addEventListener('load', () => {
     // Панель выпуска акций — только для администрации

@@ -1794,9 +1794,58 @@ async function handleApi(req, res, pathname) {
 
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
 
-  if (pathname === '/api/game/verify-config' && req.method === 'GET') {
-    // Нужно ли вводить пароль от игры (задан ли адрес игрового сервера)
-    return sendJson(res, 200, { requiresPassword: Boolean(GAME_SERVER_URL) });
+  if (pathname === '/api/game/login' && req.method === 'POST') {
+    // Вход по нику с игрового сервера: пароль не нужен,
+    // но ник обязан существовать в game_players (значит, игрок реально заходил в игру).
+    if (rateLimited(req, 15, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много попыток. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const nickname = String(body.nickname || '').trim();
+
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(nickname)) {
+      return sendJson(res, 400, { error: 'Ник: 3–24 символа, латиница, цифры и «_».' });
+    }
+
+    const player = findGamePlayerByNickname(nickname);
+    if (!player) {
+      return sendJson(res, 401, { error: 'Игрок с таким ником не найден на сервере. Зайдите в игру и повторите.' });
+    }
+
+    // 1. Аккаунт уже привязан к этому игровому нику
+    let user = findUserByGameNickname(player.nickname);
+
+    // 2. Аккаунт сайта с таким же ником (без привязки) — привязываем
+    if (!user) {
+      user = findUserByUsername(player.nickname);
+      if (user) {
+        if (user.game_nickname && String(user.game_nickname).toLowerCase() !== String(player.nickname).toLowerCase()) {
+          return sendJson(res, 409, { error: 'Этот ник уже занят другим аккаунтом сайта.' });
+        }
+        const linked = linkGameProfile(user.id, player.nickname);
+        if (linked.error) return sendJson(res, 400, { error: linked.error });
+      }
+    }
+
+    // 3. Новый игрок — создаём аккаунт сайта и привязываем профиль
+    if (!user) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const userId = createUser(player.nickname, hashPassword(randomPassword, salt), salt, 0);
+      const linked = linkGameProfile(userId, player.nickname);
+      if (linked.error) return sendJson(res, 400, { error: linked.error });
+      user = findUserById(userId);
+    }
+
+    if (!user) return sendJson(res, 500, { error: 'Не удалось создать аккаунт.' });
+
+    const token = createSession(user.id);
+    return sendJson(
+      res,
+      200,
+      { ok: true, user: { id: user.id, username: user.username, gameNickname: player.nickname } },
+      { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) }
+    );
   }
 
   if (pathname === '/api/game/link' && req.method === 'POST') {

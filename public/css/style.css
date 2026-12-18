@@ -546,6 +546,43 @@ img, svg { display: block; max-width: 100%; }
 
 .form-footer { text-align: center; margin-top: 18px; font-size: 14px; color: var(--muted); }
 
+.form-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+}
+.form-divider::before,
+.form-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(234, 246, 255, 0.14);
+}
+.form-section-title {
+  font-family: var(--font-head);
+  font-size: 18px;
+  margin-bottom: 6px;
+  letter-spacing: 0.4px;
+}
+
+/* Проверка игрового профиля на рынке */
+.game-verify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.game-nick-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+  max-width: 320px;
+}
+
 /* ---------------- Личный кабинет ---------------- */
 
 .account-grid { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }

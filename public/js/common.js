@@ -676,6 +676,48 @@ if (loginForm) {
   });
 }
 
+// ---------------- Форма входа через игровой сервер ----------------
+
+const gameLoginForm = document.getElementById('game-login-form');
+if (gameLoginForm) {
+  gameLoginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const formData = new FormData(gameLoginForm);
+    const errorEl = document.getElementById('game-login-error');
+    const submitBtn = gameLoginForm.querySelector('button[type="submit"]');
+
+    errorEl.classList.remove('show');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Проверка...';
+
+    try {
+      const res = await apiFetch(`${CONFIG.apiUrl}/game/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nickname: formData.get('nickname') }),
+      });
+
+      const data = await res.json();
+
+      if (res.ok) {
+        const params = new URLSearchParams(window.location.search);
+        const redirect = params.get('redirect');
+        window.location.replace(redirect && redirect.startsWith('/') ? redirect : '/account');
+      } else {
+        errorEl.textContent = data.error || 'Ошибка входа';
+        errorEl.classList.add('show');
+        submitBtn.disabled = false;
+        submitBtn.textContent = '🎮 Войти через сервер';
+      }
+    } catch {
+      errorEl.textContent = 'Сервер недоступен. Проверьте, что он запущен.';
+      errorEl.classList.add('show');
+      submitBtn.disabled = false;
+      submitBtn.textContent = '🎮 Войти через сервер';
+    }
+  });
+}
+
 // ---------------- Форма регистрации ----------------
 
 const registerForm = document.getElementById('register-form');
