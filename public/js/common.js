@@ -308,7 +308,6 @@ function renderSidebarNav() {
     { href: '/market', icon: '🛒', label: 'Торговая площадка' },
     { group: 'Аккаунт' },
     { href: '/account', icon: '👤', label: 'Личный кабинет' },
-    { href: '/donate', icon: '💳', label: 'Пополнить баланс' },
   ];
 
   if (isStaff) {
@@ -337,12 +336,14 @@ function renderSidebarFooter() {
   if (!footer) return;
 
   if (currentUser) {
+    const gb = currentUser.gameBalance || { bc: 0, rub: 0 };
     footer.innerHTML = `
       <div class="sidebar-user">
         <div class="avatar">${escapeHtml(currentUser.username.charAt(0).toUpperCase())}</div>
         <div style="min-width:0;">
           <div class="uname">${escapeHtml(currentUser.username)}</div>
-          <div class="sidebar-balance">${formatBalance(currentUser.balance)}</div>
+          <div class="sidebar-balance">BC: ${formatNumber(gb.bc)}</div>
+          <div class="sidebar-balance">₽: ${formatNumber(gb.rub)}</div>
         </div>
       </div>
       <button class="sidebar-logout" data-action="logout">🚪 Выйти</button>
@@ -447,6 +448,7 @@ function updateAccountPage() {
   }
 
   const balance = formatBalance(currentUser.balance);
+  const gameBalance = currentUser.gameBalance || { bc: 0, rub: 0 };
   const createdDate = new Date(currentUser.createdAt).toLocaleDateString('ru-RU', {
     year: 'numeric',
     month: 'long',
@@ -468,9 +470,22 @@ function updateAccountPage() {
         </div>
 
         <div class="card balance-card" style="margin-top: 18px;">
-          <div class="label">Баланс</div>
-          <div class="value">${balance}</div>
-          <a href="/donate" class="btn btn-primary btn-block" style="margin-top: 14px;">💳 Пополнить баланс</a>
+          <div class="label">Игровой баланс</div>
+          <div class="balance-split">
+            <div class="balance-split-item">
+              <div class="balance-split-label">BC</div>
+              <div class="balance-split-value">${formatNumber(gameBalance.bc)}</div>
+            </div>
+            <div class="balance-split-item">
+              <div class="balance-split-label">Руб</div>
+              <div class="balance-split-value">${formatNumber(gameBalance.rub)} ₽</div>
+            </div>
+          </div>
+          <div class="note" style="margin-top: 10px;">
+            ${currentUser.gameNickname
+              ? `Синхронизировано с игрой · ${escapeHtml(currentUser.gameNickname)}`
+              : 'Привяжите игровой профиль, чтобы видеть баланс из игры'}
+          </div>
         </div>
       </div>
 
@@ -623,6 +638,12 @@ function formatBalance(balance) {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0
   }).format(balance);
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat('ru-RU', {
+    maximumFractionDigits: 2
+  }).format(Number(value) || 0);
 }
 
 function escapeHtml(str) {
