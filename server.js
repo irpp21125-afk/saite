@@ -170,6 +170,39 @@ try {
       created_at TEXT NOT NULL
     )
   `);
+  // Услуги (VIP / GoldVIP / PremiumVIP+): выдача из админ-панели и синхронизация с игровым сервером
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_services (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      username TEXT NOT NULL,
+      service TEXT NOT NULL,
+      granted_by INTEGER,
+      granted_by_name TEXT NOT NULL DEFAULT '',
+      expires_at TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      synced INTEGER NOT NULL DEFAULT 0,
+      synced_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS service_sync_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      action TEXT NOT NULL,
+      event_id INTEGER NOT NULL,
+      user_id INTEGER,
+      username TEXT NOT NULL,
+      service TEXT NOT NULL,
+      expires_at TEXT,
+      payload TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      synced_at TEXT
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   // Миграция: привязка игрового профиля к аккаунту сайта
   try {
@@ -211,6 +244,10 @@ try {
       jsonStore.stocks ||= [];
       jsonStore.stockHoldings ||= [];
       jsonStore.stockTrades ||= [];
+      jsonStore.userServices ||= [];
+      jsonStore.serviceSyncQueue ||= [];
+      jsonStore.nextServiceId ||= (jsonStore.userServices.length + 1);
+      jsonStore.nextServiceSyncId ||= (jsonStore.serviceSyncQueue.length + 1);
       jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
     } else {
       jsonStore = { users: [], sessions: [], announcements: [], gamePlayers: [], nextId: 1, nextAnnouncementId: 1 };
@@ -219,6 +256,8 @@ try {
       jsonStore.stocks = [];
       jsonStore.stockHoldings = [];
       jsonStore.stockTrades = [];
+      jsonStore.userServices = [];
+      jsonStore.serviceSyncQueue = [];
     }
   } catch (fileErr) {
     console.log('⚠ Файл недоступен, данные хранятся в памяти (сбросятся при перезапуске)');
@@ -228,6 +267,8 @@ try {
     jsonStore.stocks = [];
     jsonStore.stockHoldings = [];
     jsonStore.stockTrades = [];
+    jsonStore.userServices = [];
+    jsonStore.serviceSyncQueue = [];
   }
 }
 
@@ -488,6 +529,377 @@ function deleteAnnouncement(id) {
   return true;
 }
 
+// ---------------- Услуги (VIP / GoldVIP / PremiumVIP+) ----------------
+// Администрация выдаёт услугу игроку в админ-панели. Выдача сразу сохраняется
+// в БД и ставится в очередь синхронизации: как только сайт может связаться
+// с игровым сервером (GAME_SERVER_URL), услуга отправляется туда; если сервер
+// недоступен — повторяется автоматически, пока не дойдёт. Дополнительно игровой
+// сервер может сам забирать очередь через POST /api/game/services/pending.
+
+const SERVICE_TYPES = [
+  { id: 'vip', name: 'VIP', game_group: 'vip', description: 'Базовая VIP-услуга' },
+  { id: 'goldvip', name: 'GoldVIP', game_group: 'goldvip', description: 'Расширенная VIP-услуга' },
+  { id: 'premiumvip', name: 'PremiumVIP+', game_group: 'premiumvip', description: 'Максимальная VIP-услуга' },
+];
+const SERVICE_MIN_LEVEL = 95; // Руководитель и выше
+const SERVICE_MAX_DAYS = 3650;
+const SERVICE_SYNC_TIMEOUT_MS = 8000;
+const SERVICE_SYNC_INTERVAL_MS = 20_000;
+
+function getServiceType(id) {
+  const key = String(id || '').trim().toLowerCase();
+  return SERVICE_TYPES.find((s) => s.id === key) || null;
+}
+
+function serviceExpiryIso(days) {
+  const d = Number(days);
+  if (!Number.isFinite(d) || d <= 0) return null; // бессрочно
+  const clamped = Math.min(SERVICE_MAX_DAYS, Math.max(0.01, d));
+  return new Date(Date.now() + clamped * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function listUserServices(userId = null) {
+  const uid = userId === null ? null : Number(userId);
+  let rows;
+  if (db) {
+    rows = uid
+      ? db.prepare('SELECT * FROM user_services WHERE user_id = ? ORDER BY id DESC').all(uid)
+      : db.prepare('SELECT * FROM user_services ORDER BY id DESC').all();
+  } else {
+    rows = [...(jsonStore.userServices || [])]
+      .filter((r) => !uid || Number(r.user_id) === uid)
+      .sort((a, b) => Number(b.id) - Number(a.id));
+  }
+  return rows;
+}
+
+function findServiceGrant(id) {
+  const gid = Number(id);
+  if (!Number.isInteger(gid) || gid <= 0) return null;
+  if (db) return db.prepare('SELECT * FROM user_services WHERE id = ?').get(gid) || null;
+  return (jsonStore.userServices || []).find((r) => Number(r.id) === gid) || null;
+}
+
+// Активные (не отозванные и не истёкшие) выдачи. Если у игрока несколько
+// выдач одной услуги — берётся самая «поздняя» (ещё активная как можно дольше).
+function activeServiceGrants(rows = null) {
+  const now = Date.now();
+  const list = rows || listUserServices();
+  return list.filter((r) => {
+    if (r.status !== 'active') return false;
+    if (!r.expires_at) return true;
+    const t = Date.parse(r.expires_at);
+    return Number.isFinite(t) && t > now;
+  });
+}
+
+// Итоговый набор услуг для игрока: одна запись на каждый тип услуги.
+// Более старшая VIP-услуга имеет приоритет: относясь к одному игроку,
+// PremiumVIP+ перекрывает GoldVIP, GoldVIP перекрывает VIP.
+function resolveUserServices(userId) {
+  const active = activeServiceGrants(listUserServices(userId));
+  const byType = new Map();
+  for (const g of active) {
+    const prev = byType.get(g.service);
+    if (!prev) { byType.set(g.service, g); continue; }
+    // если истёк — берём активную; иначе ту, что действует дольше
+    const prevExp = prev.expires_at ? Date.parse(prev.expires_at) : Infinity;
+    const curExp = g.expires_at ? Date.parse(g.expires_at) : Infinity;
+    if (curExp > prevExp) byType.set(g.service, g);
+  }
+  return byType;
+}
+
+// Самая старшая активная услуга: PremiumVIP+ > GoldVIP > VIP
+// (в SERVICE_TYPES услуги идут от младшей к старшей, поэтому идём с конца)
+function primaryUserService(userId) {
+  const byType = resolveUserServices(userId);
+  for (let i = SERVICE_TYPES.length - 1; i >= 0; i -= 1) {
+    const t = SERVICE_TYPES[i];
+    const g = byType.get(t.id);
+    if (g) {
+      const exp = g.expires_at ? Date.parse(g.expires_at) : null;
+      const daysLeft = exp ? Math.max(0, Math.ceil((exp - Date.now()) / (24 * 60 * 60 * 1000))) : null;
+      return { type: t, grant: g, expiresAt: g.expires_at || null, daysLeft };
+    }
+  }
+  return null;
+}
+
+function expireOverdueServices() {
+  const nowIso = new Date().toISOString();
+  const now = Date.now();
+  if (db) {
+    const rows = db.prepare("SELECT * FROM user_services WHERE status = 'active' AND expires_at IS NOT NULL").all();
+    for (const r of rows) {
+      const t = Date.parse(r.expires_at);
+      if (Number.isFinite(t) && t <= now) {
+        db.prepare("UPDATE user_services SET status = 'expired', updated_at = ? WHERE id = ?").run(nowIso, r.id);
+      }
+    }
+    return;
+  }
+  let changed = false;
+  for (const r of jsonStore.userServices || []) {
+    if (r.status === 'active' && r.expires_at) {
+      const t = Date.parse(r.expires_at);
+      if (Number.isFinite(t) && t <= now) { r.status = 'expired'; r.updated_at = nowIso; changed = true; }
+    }
+  }
+  if (changed) saveJsonStore();
+}
+
+function grantUserService({ userId, service, days, actor }) {
+  expireOverdueServices();
+  const type = getServiceType(service);
+  if (!type) return { error: 'Неизвестная услуга.' };
+  const target = findUserById(userId);
+  if (!target) return { error: 'Игрок не найден.' };
+
+  const expiresAt = serviceExpiryIso(days);
+  const now = new Date().toISOString();
+  let grantId;
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO user_services (user_id, username, service, granted_by, granted_by_name, expires_at, status, synced, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)
+    `).run(target.id, target.username, type.id, actor ? actor.id : null, actor ? actor.username : '', expiresAt, now, now);
+    grantId = Number(info.lastInsertRowid);
+  } else {
+    grantId = jsonStore.nextServiceId = (jsonStore.nextServiceId || 1) + 1;
+    jsonStore.userServices.push({
+      id: grantId,
+      user_id: Number(target.id),
+      username: target.username,
+      service: type.id,
+      granted_by: actor ? actor.id : null,
+      granted_by_name: actor ? actor.username : '',
+      expires_at: expiresAt,
+      status: 'active',
+      synced: 0,
+      synced_at: null,
+      created_at: now,
+      updated_at: now,
+    });
+    saveJsonStore();
+  }
+
+  // Ставим в очередь синхронизации; отправка — по событию (см. scheduleServiceSync)
+  const eventId = enqueueServiceSync('grant', grantId, target, type.id, expiresAt);
+  scheduleServiceSync(0);
+
+  return {
+    ok: true,
+    grant: {
+      id: grantId,
+      userId: Number(target.id),
+      username: target.username,
+      service: type.id,
+      serviceName: type.name,
+      expiresAt,
+      days: expiresAt ? Number(days) : 0,
+      eventId,
+    },
+  };
+}
+
+function revokeUserService(id, actor) {
+  const grant = findServiceGrant(id);
+  if (!grant) return { error: 'Выдача услуги не найдена.' };
+  if (grant.status !== 'active') return { error: 'Услуга уже не активна.' };
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare("UPDATE user_services SET status = 'revoked', updated_at = ? WHERE id = ?").run(now, grant.id);
+  } else {
+    grant.status = 'revoked';
+    grant.updated_at = now;
+    saveJsonStore();
+  }
+  const eventId = enqueueServiceSync('revoke', grant.id, { id: grant.user_id, username: grant.username, game_nickname: null }, grant.service, null);
+  scheduleServiceSync(0);
+  return { ok: true, eventId };
+}
+
+// ---------------- Очередь синхронизации с игровым сервером ----------------
+
+function enqueueServiceSync(action, eventId, target, service, expiresAt) {
+  const now = new Date().toISOString();
+  const targetUser = target ? findUserById(target.id) : null;
+  const row = {
+    action,
+    event_id: Number(eventId),
+    user_id: target ? Number(target.id) : null,
+    username: (target && target.username) || '',
+    nickname: (targetUser && targetUser.game_nickname) || null,
+    service,
+    expires_at: expiresAt || null,
+    created_at: now,
+  };
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO service_sync_queue (action, event_id, user_id, username, service, expires_at, payload, attempts, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+    `).run(row.action, row.event_id, row.user_id, row.username, row.service, row.expires_at, JSON.stringify(row), now);
+    return Number(info.lastInsertRowid);
+  }
+  const id = jsonStore.nextServiceSyncId = (jsonStore.nextServiceSyncId || 1) + 1;
+  jsonStore.serviceSyncQueue.push({
+    id,
+    action: row.action,
+    event_id: row.event_id,
+    user_id: row.user_id,
+    username: row.username,
+    service: row.service,
+    expires_at: row.expires_at,
+    payload: row,
+    attempts: 0,
+    last_error: null,
+    created_at: now,
+    synced_at: null,
+  });
+  saveJsonStore();
+  return id;
+}
+
+function pendingServiceSync(limit = 100) {
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100));
+  if (db) {
+    return db.prepare('SELECT * FROM service_sync_queue WHERE synced_at IS NULL ORDER BY id LIMIT ?').all(lim)
+      .map(serviceSyncRowToEvent);
+  }
+  return (jsonStore.serviceSyncQueue || [])
+    .filter((r) => !r.synced_at)
+    .sort((a, b) => Number(a.id) - Number(b.id))
+    .slice(0, lim)
+    .map(serviceSyncRowToEvent);
+}
+
+function serviceSyncRowToEvent(row) {
+  let payload = null;
+  try { payload = row.payload ? JSON.parse(row.payload) : null; } catch { payload = null; }
+  const ev = payload && typeof payload === 'object' ? payload : {};
+  return {
+    id: Number(row.id),
+    action: row.action,
+    eventId: Number(row.event_id),
+    userId: row.user_id === null || row.user_id === undefined ? null : Number(row.user_id),
+    username: ev.username || row.username || '',
+    nickname: ev.nickname || null,
+    service: row.service,
+    expiresAt: row.expires_at || null,
+    createdAt: row.created_at,
+    attempts: Number(row.attempts) || 0,
+    lastError: row.last_error || null,
+  };
+}
+
+function markServiceSyncDone(ids, error = '') {
+  const now = new Date().toISOString();
+  const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  if (!list.length) return 0;
+  let changed = 0;
+  if (db) {
+    const done = db.prepare('UPDATE service_sync_queue SET synced_at = ?, attempts = attempts + 1, last_error = NULL WHERE id = ?');
+    const fail = db.prepare('UPDATE service_sync_queue SET attempts = attempts + 1, last_error = ? WHERE id = ?');
+    const markGrantSynced = db.prepare('UPDATE user_services SET synced = 1, synced_at = ?, updated_at = ? WHERE id = ?');
+    for (const id of list) {
+      const row = db.prepare('SELECT * FROM service_sync_queue WHERE id = ?').get(id);
+      if (!row) continue;
+      if (error) { fail.run(String(error).slice(0, 500), id); } else {
+        done.run(now, id);
+        if (row.action === 'grant') markGrantSynced.run(now, now, Number(row.event_id));
+      }
+      changed += 1;
+    }
+    return changed;
+  }
+  const queue = jsonStore.serviceSyncQueue || [];
+  for (const id of list) {
+    const row = queue.find((r) => Number(r.id) === id);
+    if (!row) continue;
+    row.attempts = Number(row.attempts) + 1;
+    if (error) row.last_error = String(error).slice(0, 500);
+    else {
+      row.synced_at = now;
+      row.last_error = null;
+      if (row.action === 'grant') {
+        const g = (jsonStore.userServices || []).find((x) => Number(x.id) === Number(row.event_id));
+        if (g) { g.synced = 1; g.synced_at = now; g.updated_at = now; }
+      }
+    }
+    changed += 1;
+  }
+  saveJsonStore();
+  return changed;
+}
+
+function serviceSyncStats() {
+  const pending = pendingServiceSync(1000).length;
+  let lastSyncedAt = null;
+  if (db) {
+    const r = db.prepare('SELECT MAX(synced_at) AS t FROM service_sync_queue').get();
+    lastSyncedAt = r ? r.t : null;
+  } else {
+    const synced = (jsonStore.serviceSyncQueue || []).map((r) => r.synced_at).filter(Boolean).sort();
+    lastSyncedAt = synced.length ? synced[synced.length - 1] : null;
+  }
+  return {
+    gameServerConfigured: Boolean(GAME_SERVER_URL),
+    pending,
+    lastSyncedAt,
+  };
+}
+
+// Немедленный сброс очереди на игровой сервер (если адрес задан).
+// Возвращает { ok, configured, sent, failed, error? }.
+let serviceSyncInFlight = null;
+function flushServiceSync() {
+  if (serviceSyncInFlight) return serviceSyncInFlight;
+  serviceSyncInFlight = (async () => {
+    if (!GAME_SERVER_URL) return { ok: false, configured: false, sent: 0, failed: 0 };
+    const events = pendingServiceSync(200);
+    if (!events.length) return { ok: true, configured: true, sent: 0, failed: 0 };
+    try {
+      const res = await fetch(`${GAME_SERVER_URL}/api/services/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Game-Key': GAME_API_KEY,
+        },
+        body: JSON.stringify({ events }),
+        signal: AbortSignal.timeout(SERVICE_SYNC_TIMEOUT_MS),
+      });
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (!res.ok || !data || data.ok === false) {
+        const message = (data && typeof data.error === 'string' && data.error) || `Игровой сервер вернул ${res.status}`;
+        markServiceSyncDone(events.map((e) => e.id), message);
+        return { ok: false, configured: true, sent: 0, failed: events.length, error: message };
+      }
+      // Игровой сервер может подтвердить только часть событий (accepted: [id])
+      const accepted = Array.isArray(data.accepted)
+        ? new Set(data.accepted.map(Number))
+        : (Array.isArray(data.failed) ? new Set(events.map((e) => e.id).filter((id) => !data.failed.map(Number).includes(id))) : null);
+      const okIds = accepted ? events.filter((e) => accepted.has(e.id)).map((e) => e.id) : events.map((e) => e.id);
+      const badIds = events.filter((e) => !okIds.includes(e.id)).map((e) => e.id);
+      if (okIds.length) markServiceSyncDone(okIds);
+      if (badIds.length) markServiceSyncDone(badIds, (data && data.error) || 'Событие отклонено игровым сервером');
+      return { ok: badIds.length === 0, configured: true, sent: okIds.length, failed: badIds.length };
+    } catch {
+      const message = 'Игровой сервер недоступен';
+      markServiceSyncDone(events.map((e) => e.id), message);
+      return { ok: false, configured: true, sent: 0, failed: events.length, error: message };
+    }
+  })();
+  return serviceSyncInFlight.finally(() => { serviceSyncInFlight = null; });
+}
+
+// Отложенный запуск: не блокирует HTTP-ответ админ-панели.
+function scheduleServiceSync(delayMs = 200) {
+  if (!GAME_SERVER_URL) return;
+  setTimeout(() => { flushServiceSync().catch(() => {}); }, Math.max(0, Number(delayMs) || 0)).unref();
+}
+
 // ---------------- Данные игрового сервера (SA-MP) ----------------
 
 function listGamePlayers() {
@@ -666,6 +1078,9 @@ function linkGameProfile(userId, nickname, verifiedPlayer = null) {
     if (player) player.user_id = userId;
     saveJsonStore();
   }
+
+  // Игровой профиль привязан — сразу отправляем на игровой сервер активные услуги (VIP и т.п.)
+  scheduleServiceSync(0);
 
   return {
     ok: true,
@@ -1312,6 +1727,19 @@ setInterval(() => {
   }
 }, 60 * 1000).unref();
 
+// Услуги: истёкшие выдачи помечаем и повторяем синхронизацию с игровым сервером,
+// пока очередь не опустеет (например, сервер подключился позже выдачи).
+setInterval(() => {
+  try {
+    expireOverdueServices();
+    if (GAME_SERVER_URL && serviceSyncStats().pending > 0) {
+      flushServiceSync().catch(() => {});
+    }
+  } catch {
+    /* не роняем сервер из-за синхронизации услуг */
+  }
+}, SERVICE_SYNC_INTERVAL_MS).unref();
+
 // ---------------- API ----------------
 
 async function handleApi(req, res, pathname) {
@@ -1388,7 +1816,27 @@ async function handleApi(req, res, pathname) {
         rank: rankName(user.rank_level),
         gameNickname: user.game_nickname || null,
         gameBalance,
+        service: (() => {
+          expireOverdueServices();
+          const s = primaryUserService(user.id);
+          if (!s) return null;
+          return { id: s.type.id, name: s.type.name, expiresAt: s.expiresAt, daysLeft: s.daysLeft };
+        })(),
       },
+    });
+  }
+
+  // Публичная информация об активной услуге игрока (по id аккаунта)
+  if (pathname === '/api/services/user' && req.method === 'GET') {
+    const url = new URL(req.url, 'http://localhost');
+    const uid = Number(url.searchParams.get('userId'));
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return sendJson(res, 400, { error: 'Не указан userId.' });
+    }
+    expireOverdueServices();
+    const s = primaryUserService(uid);
+    return sendJson(res, 200, {
+      service: s ? { id: s.type.id, name: s.type.name, expiresAt: s.expiresAt, daysLeft: s.daysLeft } : null,
     });
   }
 
@@ -1889,6 +2337,8 @@ async function handleApi(req, res, pathname) {
     if (!user) return sendJson(res, 500, { error: 'Не удалось создать аккаунт.' });
 
     const token = createSession(user.id);
+    // Аккаунт привязан к игровому нику — досылаем на игровой сервер активные услуги
+    scheduleServiceSync(0);
     return sendJson(
       res,
       200,
@@ -1964,6 +2414,125 @@ async function handleApi(req, res, pathname) {
     if (!id) return sendJson(res, 400, { error: 'Не указан serverId.' });
     updateGameServer(id, { online: body.online, isOnline: body.isOnline !== false });
     return sendJson(res, 200, { ok: true });
+  }
+
+  // ---------------- Услуги: выдача из админ-панели и синхронизация ----------------
+
+  // Публичный список типов услуг (нужен админ-панели для формы)
+  if (pathname === '/api/services/types' && req.method === 'GET') {
+    return sendJson(res, 200, SERVICE_TYPES);
+  }
+
+  // Список выдач (активные + история) и статус синхронизации — только администрация
+  if (pathname === '/api/admin/services' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    expireOverdueServices();
+    const grants = listUserServices().slice(0, 500).map((g) => {
+      const type = getServiceType(g.service);
+      return {
+        id: Number(g.id),
+        userId: Number(g.user_id),
+        username: g.username,
+        service: g.service,
+        serviceName: type ? type.name : g.service,
+        grantedBy: g.granted_by_name || '',
+        expiresAt: g.expires_at || null,
+        status: g.status,
+        synced: Boolean(Number(g.synced)),
+        syncedAt: g.synced_at || null,
+        createdAt: g.created_at,
+      };
+    });
+    return sendJson(res, 200, { grants, sync: serviceSyncStats() });
+  }
+
+  // Выдать услугу игроку: доступно с уровня Руководителя (95+)
+  if (pathname === '/api/admin/services/grant' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const targetId = Number(body.userId);
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return sendJson(res, 400, { error: 'Выберите игрока.' });
+    }
+    const type = getServiceType(body.service);
+    if (!type) {
+      return sendJson(res, 400, { error: 'Выберите услугу: VIP, GoldVIP или PremiumVIP+.' });
+    }
+    const rawDays = body.days;
+    let days = 0; // 0 — бессрочно
+    if (rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== '') {
+      const n = Number(rawDays);
+      if (!Number.isFinite(n) || n < 0 || n > SERVICE_MAX_DAYS) {
+        return sendJson(res, 400, { error: `Срок действия: от 1 до ${SERVICE_MAX_DAYS} дней (или пусто — бессрочно).` });
+      }
+      days = Math.floor(n);
+    }
+
+    const result = grantUserService({ userId: targetId, service: type.id, days, actor: user });
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, { ok: true, grant: result.grant });
+  }
+
+  // Отозвать услугу (запись выдачи): доступно с уровня Руководителя (95+)
+  if (pathname === '/api/admin/services/revoke' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const result = revokeUserService(Number(body.id), user);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // Принудительная отправка очереди на игровой сервер (кнопка в админ-панели)
+  if (pathname === '/api/admin/services/sync' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const result = await flushServiceSync();
+    if (!result.configured) {
+      return sendJson(res, 200, {
+        ok: false,
+        configured: false,
+        pending: serviceSyncStats().pending,
+        message: 'Игровой сервер ещё не подключён (не задан GAME_SERVER_URL). Выдачи ждут в очереди и уйдут автоматически после подключения.',
+      });
+    }
+    return sendJson(res, 200, {
+      ok: result.ok,
+      configured: true,
+      sent: result.sent,
+      failed: result.failed,
+      pending: serviceSyncStats().pending,
+      error: result.error || null,
+    });
+  }
+
+  // Игровой сервер забирает очередь (альтернатива push-синхронизации)
+  if (pathname === '/api/game/services/pending' && req.method === 'GET') {
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    return sendJson(res, 200, { ok: true, events: pendingServiceSync(200) });
+  }
+
+  // Игровой сервер подтверждает доставку событий
+  if (pathname === '/api/game/services/ack' && req.method === 'POST') {
+    if (!checkGameKey(req)) {
+      return sendJson(res, 401, { error: 'Неверный ключ игрового сервера.' });
+    }
+    const body = await readJsonBody(req, 64 * 1024);
+    const ids = Array.isArray(body.ids) ? body.ids : (body.id ? [body.id] : []);
+    const done = markServiceSyncDone(ids);
+    return sendJson(res, 200, { ok: true, acked: done });
   }
 
   return sendJson(res, 404, { error: 'Не найдено' });

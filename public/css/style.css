@@ -628,6 +628,55 @@ img, svg { display: block; max-width: 100%; }
 .soon-row .t { font-weight: 600; font-size: 14px; }
 .soon-row .d { color: var(--muted); font-size: 12.5px; }
 
+/* ---------------- Услуги (VIP / GoldVIP / PremiumVIP+) ---------------- */
+
+.svc-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  letter-spacing: 0.3px;
+}
+.svc-badge.svc-vip {
+  background: rgba(108, 184, 255, 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(108, 184, 255, 0.45);
+}
+.svc-badge.svc-gold {
+  background: rgba(255, 201, 60, 0.14);
+  color: #ffd166;
+  border: 1px solid rgba(255, 201, 60, 0.5);
+}
+.svc-badge.svc-premium {
+  background: linear-gradient(135deg, rgba(143, 123, 255, 0.22), rgba(255, 94, 58, 0.18));
+  color: #d9c8ff;
+  border: 1px solid rgba(143, 123, 255, 0.65);
+  box-shadow: 0 0 12px rgba(143, 123, 255, 0.25);
+}
+
+.svc-sync-box {
+  margin-top: 18px;
+  padding: 14px 16px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.svc-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.svc-sync-title { font-size: 13px; font-weight: 600; margin-right: 6px; }
+.svc-sync-meta { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+.svc-sync-note { color: var(--muted); font-size: 12.5px; margin-top: 10px; line-height: 1.5; }
+
+.svc-account-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.svc-account-meta { color: var(--muted); font-size: 13.5px; }
+
 /* ---------------- Боковое меню ---------------- */
 
 .sidebar {

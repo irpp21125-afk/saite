@@ -456,8 +456,27 @@ function updateAccountPage() {
   });
   const rank = currentUser.rank || 'Пользователь';
   const rankLevel = currentUser.rankLevel || 0;
+  const svc = currentUser.service || null;
+  const svcClass = svc
+    ? (svc.id === 'premiumvip' ? 'svc-premium' : svc.id === 'goldvip' ? 'svc-gold' : 'svc-vip')
+    : '';
+  const svcExpire = svc
+    ? (svc.expiresAt
+      ? `до ${new Date(svc.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}`
+      : 'бессрочно')
+    : '';
 
   accountContent.innerHTML = `
+    ${svc ? `
+    <div class="panel" style="margin-bottom: 18px;">
+      <h3>🎖️ Активная услуга</h3>
+      <div class="svc-account-row">
+        <span class="svc-badge ${svcClass}">${escapeHtml(svc.name)}</span>
+        <span class="svc-account-meta">
+          ${escapeHtml(svcExpire)}${svc.daysLeft !== null && svc.daysLeft !== undefined ? ` · осталось ${Number(svc.daysLeft)} дн.` : ''}
+        </span>
+      </div>
+    </div>` : ''}
     <div class="account-grid">
       <div>
         <div class="card profile-card">
