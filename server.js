@@ -10,6 +10,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -1134,19 +1135,130 @@ function listGameServers() {
   return jsonStore.gameServers || [];
 }
 
-function updateGameServer(id, { online, isOnline }) {
+function updateGameServer(id, { online, isOnline, maxPlayers }) {
   const now = new Date().toISOString();
+  const max = Number(maxPlayers) > 0 ? Number(maxPlayers) : null;
   if (db) {
-    db.prepare('UPDATE game_servers SET online = ?, is_online = ?, updated_at = ? WHERE id = ?')
-      .run(Number(online) || 0, isOnline ? 1 : 0, now, id);
+    if (max !== null) {
+      db.prepare('UPDATE game_servers SET online = ?, is_online = ?, max_players = ?, updated_at = ? WHERE id = ?')
+        .run(Number(online) || 0, isOnline ? 1 : 0, max, now, id);
+    } else {
+      db.prepare('UPDATE game_servers SET online = ?, is_online = ?, updated_at = ? WHERE id = ?')
+        .run(Number(online) || 0, isOnline ? 1 : 0, now, id);
+    }
     return;
   }
   const srv = (jsonStore.gameServers || []).find((s) => s.id === Number(id));
   if (srv) {
     srv.online = Number(online) || 0;
     srv.is_online = isOnline ? 1 : 0;
+    if (max !== null) srv.max_players = max;
     srv.updated_at = now;
     saveJsonStore();
+  }
+}
+
+// ---------------- Автоматический опрос игрового сервера (SA-MP query) ----------------
+// Сайт сам раз в 15 секунд спрашивает у игрового сервера его онлайн через
+// UDP-протокол SA-MP (пакет 'SAMP' + IP + порт + 'i') и обновляет game_servers.
+const SERVER_QUERY_INTERVAL_MS = 15_000;
+const SERVER_QUERY_TIMEOUT_MS = 3000;
+
+// Запрос статуса сервера. Возвращает { online, maxPlayers, hostname, gamemode, language }
+// или null, если сервер не ответил.
+function querySampServer(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = dgram.createSocket('udp4');
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch { /* ignore */ }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+
+    socket.on('error', () => finish(null));
+    socket.on('message', (msg) => {
+      try {
+        if (msg.length < 11 || msg.toString('ascii', 0, 4) !== 'SAMP') return finish(null);
+        if (msg[10] !== 0x69) return finish(null); // только пакет 'i' (info)
+        let off = 12; // 4 'SAMP' + 4 IP + 2 порт + 1 opcode + 1 password
+        if (msg.length < off + 4) return finish(null);
+        const online = msg.readUInt16LE(off); off += 2;
+        const maxPlayers = msg.readUInt16LE(off); off += 2;
+        // Строки: в классическом SA-MP длина — 1 байт, в open.mp — 4 байта (uint32 LE).
+        // Пробуем 4-байтную длину: она правдоподобна только для open.mp (в SA-MP
+        // следующие байты — это ASCII-символы, дающие огромное число).
+        const readString = () => {
+          if (off >= msg.length) return '';
+          if (off + 4 <= msg.length) {
+            const len4 = msg.readUInt32LE(off);
+            if (len4 <= msg.length - off - 4) {
+              off += 4;
+              const end = off + len4;
+              const s = msg.toString('utf8', off, end);
+              off = end;
+              return s;
+            }
+          }
+          const len = msg[off]; off += 1;
+          const end = Math.min(msg.length, off + len);
+          const s = msg.toString('utf8', off, end);
+          off = end;
+          return s;
+        };
+        const hostname = readString();
+        const gamemode = readString();
+        const language = readString();
+        finish({ online, maxPlayers, hostname, gamemode, language });
+      } catch {
+        finish(null);
+      }
+    });
+
+    const octets = String(host || '').split('.').map((n) => Number(n));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return finish(null);
+    }
+    const buf = Buffer.alloc(11);
+    buf.write('SAMP', 0, 'ascii');
+    buf[4] = octets[0]; buf[5] = octets[1]; buf[6] = octets[2]; buf[7] = octets[3];
+    buf.writeUInt16LE(Number(port) || 0, 8);
+    buf[10] = 0x69;
+    try {
+      socket.send(buf, 0, buf.length, Number(port) || 0, String(host), (err) => {
+        if (err) finish(null);
+      });
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+let serverQueryInFlight = false;
+async function refreshGameServersOnline() {
+  if (serverQueryInFlight) return;
+  serverQueryInFlight = true;
+  try {
+    const servers = listGameServers();
+    for (const s of servers) {
+      const info = await querySampServer(s.host, s.port);
+      if (info) {
+        updateGameServer(s.id, {
+          online: info.online,
+          isOnline: true,
+          maxPlayers: info.maxPlayers,
+        });
+      } else {
+        updateGameServer(s.id, { online: 0, isOnline: false });
+      }
+    }
+  } catch {
+    /* не роняем сайт из-за опроса игрового сервера */
+  } finally {
+    serverQueryInFlight = false;
   }
 }
 
@@ -2665,4 +2777,7 @@ server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? 'localhost' : HOST;
   console.log(`Сервер запущен: http://${shown}:${PORT}`);
   console.log(`Форум: ${FORUM_URL}`);
+  // Автоматический опрос игрового сервера (онлайн/статус) сразу и раз в 15 секунд
+  refreshGameServersOnline().catch(() => {});
+  setInterval(() => { refreshGameServersOnline().catch(() => {}); }, SERVER_QUERY_INTERVAL_MS).unref();
 });
