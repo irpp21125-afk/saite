@@ -27,6 +27,13 @@ const GAME_API_KEY = process.env.GAME_API_KEY || 'change-me-game-key';
 const GAME_SERVER_URL = String(process.env.GAME_SERVER_URL || '').replace(/\/+$/, '');
 const GAME_VERIFY_TIMEOUT_MS = 8000;
 
+// Реальный игровой сервер из server.cfg — сайт показывает именно его.
+const GAME_SERVER_NAME = 'RASEIU';
+const GAME_SERVER_HOST = '185.207.214.14';
+const GAME_SERVER_PORT = 1349;
+const GAME_SERVER_MODE = 'RP';
+const GAME_SERVER_MAXPLAYERS = 300;
+
 // ---------------- Хранилище данных ----------------
 // Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
 
@@ -221,13 +228,22 @@ try {
   } catch {
     /* колонка уже есть */
   }
-  // Начальные записи серверов (если таблица пуста)
+  // Записи игрового сервера: реальный адрес из server.cfg.
   const serverCount = db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c;
   if (Number(serverCount) === 0) {
     db.prepare('INSERT INTO game_servers (name, host, port, mode, max_players) VALUES (?, ?, ?, ?, ?)')
-      .run('RASEIU: Classic', '127.0.0.1', 7777, 'RP', 500);
-    db.prepare('INSERT INTO game_servers (name, host, port, mode, max_players) VALUES (?, ?, ?, ?, ?)')
-      .run('RASEIU: Racing', '127.0.0.1', 7778, 'Гонки', 300);
+      .run(GAME_SERVER_NAME, GAME_SERVER_HOST, GAME_SERVER_PORT, GAME_SERVER_MODE, GAME_SERVER_MAXPLAYERS);
+  } else {
+    // Миграция: заменяем старые заглушки 127.0.0.1 на реальный сервер из server.cfg
+    const placeholders = db.prepare("SELECT id FROM game_servers WHERE host = '127.0.0.1'").all();
+    if (placeholders.length) {
+      const now = new Date().toISOString();
+      db.prepare('UPDATE game_servers SET name = ?, host = ?, port = ?, mode = ?, max_players = ?, updated_at = ? WHERE id = ?')
+        .run(GAME_SERVER_NAME, GAME_SERVER_HOST, GAME_SERVER_PORT, GAME_SERVER_MODE, GAME_SERVER_MAXPLAYERS, now, placeholders[0].id);
+      for (const p of placeholders.slice(1)) {
+        db.prepare('DELETE FROM game_servers WHERE id = ?').run(p.id);
+      }
+    }
   }
   console.log('✓ Используется SQLite');
 } catch (err) {
