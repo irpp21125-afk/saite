@@ -23,9 +23,47 @@
         set('stat-registered', data.registered);
         set('stat-peak', data.peak);
         set('stat-servers', `${data.serversOnline}/${data.serversTotal}`);
+        const t = data.totals || {};
+        set('stat-hours', formatNumber(t.hours));
+        set('stat-money', formatNumber(t.money));
+        set('stat-rub', formatNumber(t.rub));
+        set('stat-maxlevel', t.maxLevel || 0);
         renderTopPlayers(data.top || []);
       })
       .catch(() => {});
+  }
+
+  // Полная таблица игроков из базы игрового сервера (MySQL accounts)
+  async function loadGamePlayersAll() {
+    const body = document.getElementById('game-all-body');
+    if (!body) return;
+    try {
+      const res = await fetch('/api/game/players-all?limit=200');
+      const players = await res.json();
+      if (!Array.isArray(players) || !players.length) {
+        body.innerHTML = `<tr><td colspan="6" style="color: var(--muted); text-align: center;">
+          Данные появятся, когда игровой сервер передаст статистику
+        </td></tr>`;
+        return;
+      }
+      body.innerHTML = players.map((p, i) => {
+        const money = new Intl.NumberFormat('ru-RU').format(Number(p.money) || 0);
+        const last = p.lastLogin
+          ? new Date(p.lastLogin).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })
+          : '—';
+        return `
+          <tr>
+            <td style="color: var(--muted);">${i + 1}</td>
+            <td><strong>${escapeHtml(p.nickname)}</strong></td>
+            <td style="color: var(--yellow); font-weight: 700;">${Number(p.level) || 1}</td>
+            <td>${(Number(p.hours) || 0).toFixed(1)}</td>
+            <td>${money} ₽</td>
+            <td>${p.online ? '<span class="status on">В игре</span>' : `<span style="color: var(--muted); font-size: 12.5px;">${last}</span>`}</td>
+          </tr>`;
+      }).join('');
+    } catch {
+      body.innerHTML = `<tr><td colspan="6" style="color: var(--red); text-align: center;">Ошибка загрузки</td></tr>`;
+    }
   }
 
   // Карточка сервера
@@ -174,6 +212,7 @@
 
   loadStats();
   loadServers();
+  loadGamePlayersAll();
   // Ждём, пока common.js загрузит currentUser
   setTimeout(loadPlayers, 400);
   window.addEventListener('load', () => setTimeout(loadPlayers, 800));

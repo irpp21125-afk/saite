@@ -77,7 +77,7 @@
     <!-- Живая статистика -->
     <section class="section tight">
       <div class="container">
-        <div class="stats-strip">
+        <div class="stats-strip stats-5">
           <div class="stat-box">
             <div class="stat-num" id="stat-online">0</div>
             <div class="stat-label">Игроков онлайн</div>
@@ -91,8 +91,12 @@
             <div class="stat-label">Рекорд онлайна</div>
           </div>
           <div class="stat-box">
-            <div class="stat-num" id="stat-servers">0/2</div>
+            <div class="stat-num" id="stat-servers">0/1</div>
             <div class="stat-label">Серверов онлайн</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-hours">0</div>
+            <div class="stat-label">Часов в игре</div>
           </div>
         </div>
       </div>
@@ -159,6 +163,46 @@
       </div>
     </section>
 
+    <!-- Акции и предложения -->
+    <section class="section" style="padding-top: 0;">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Акции и <span>предложения</span></h2>
+            <p class="section-sub">Выгодные предложения для игроков RASEIU</p>
+          </div>
+          <a href="/login">Оформить</a>
+        </div>
+
+        <div class="grid grid-4" id="promo-grid">
+          <div class="card promo-card promo-blue">
+            <div class="promo-badge">-30%</div>
+            <h3>VIP на 30 дней</h3>
+            <p>Ускоренный доход, приоритетный вход на сервер и уникальный чат.</p>
+            <div class="promo-price">от 199 ₽</div>
+          </div>
+          <div class="card promo-card promo-gold">
+            <div class="promo-badge">Хит</div>
+            <h3>GoldVIP</h3>
+            <p>Больше слотов транспорта, увеличенный банк и бонусы к зарплате.</p>
+            <div class="promo-price">от 499 ₽</div>
+          </div>
+          <div class="card promo-card promo-violet">
+            <div class="promo-badge">Максимум</div>
+            <h3>PremiumVIP+</h3>
+            <p>Все возможности GoldVIP плюс эксклюзивный транспорт и поддержка.</p>
+            <div class="promo-price">от 899 ₽</div>
+          </div>
+          <div class="card promo-card promo-green">
+            <div class="promo-badge">Новичкам</div>
+            <h3>Стартовый капитал</h3>
+            <p>Бонус на первый транспорт и стартовый набор для быстрого старта.</p>
+            <div class="promo-price">бесплатно</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Новости -->
     <section class="section" style="padding-top: 0;">
       <div class="container">
@@ -167,10 +211,10 @@
             <h2 class="section-title">Новости <span>проекта</span></h2>
             <p class="section-sub">Что нового в штате</p>
           </div>
-          <a href="https://whg130681.samp.date/index.php?forums" target="_blank" rel="noopener">Все новости на форуме ↗</a>
+          <a href="/announcements">Все объявления →</a>
         </div>
 
-        <div class="grid grid-2">
+        <div class="grid grid-2" id="news-grid">
           <div class="card news-card">
             <div class="news-date">
               <b>13</b>
@@ -188,8 +232,8 @@
               <span>Дек</span>
             </div>
             <div>
-              <h3>Скоро: открытие игровых серверов</h3>
-              <p>Мы готовим два сервера — классический и гоночный. Следите за обновлениями на форуме.</p>
+              <h3>Открыт рынок акций RASEIU</h3>
+              <p>Цены растут автоматически — покупайте выгодно и продавайте дороже.</p>
             </div>
           </div>
         </div>

@@ -36,6 +36,55 @@
     }
   }
 
+  // Промо-акции на главной (из /api/home, запасной вариант — статичные карточки)
+  function promoCard(p) {
+    const accent = ['blue', 'gold', 'violet', 'green'].includes(p.accent) ? p.accent : 'blue';
+    return `
+      <div class="card promo-card promo-${accent}">
+        ${p.badge ? `<div class="promo-badge">${escapeHtml(p.badge)}</div>` : ''}
+        <h3>${escapeHtml(p.title || 'Акция')}</h3>
+        <p>${escapeHtml(p.description || '')}</p>
+        ${p.price ? `<div class="promo-price">${escapeHtml(p.price)}</div>` : ''}
+      </div>`;
+  }
+
+  const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+  function newsCard(n) {
+    const d = n.createdAt ? new Date(n.createdAt) : new Date();
+    const day = String(d.getDate()).padStart(2, '0');
+    const mon = MONTHS_SHORT[d.getMonth()] || '';
+    return `
+      <div class="card news-card">
+        <div class="news-date">
+          <b>${day}</b>
+          <span>${mon}</span>
+        </div>
+        <div>
+          <h3>${escapeHtml(n.title || '')}</h3>
+          <p>${escapeHtml(String(n.body || '').slice(0, 160))}</p>
+        </div>
+      </div>`;
+  }
+
+  async function loadHome() {
+    try {
+      const res = await fetch('/api/home');
+      if (!res.ok) return;
+      const data = await res.json();
+      const promoGrid = document.getElementById('promo-grid');
+      if (promoGrid && Array.isArray(data.promos) && data.promos.length) {
+        promoGrid.innerHTML = data.promos.slice(0, 8).map(promoCard).join('');
+      }
+      const newsGrid = document.getElementById('news-grid');
+      if (newsGrid && Array.isArray(data.news) && data.news.length) {
+        newsGrid.innerHTML = data.news.slice(0, 4).map(newsCard).join('');
+      }
+    } catch {
+      /* оставляем статичные карточки */
+    }
+  }
+
   fetch('/api/stats')
     .then((r) => r.json())
     .then((data) => {
@@ -47,8 +96,10 @@
       set('stat-registered', data.registered);
       set('stat-peak', data.peak);
       set('stat-servers', `${data.serversOnline}/${data.serversTotal}`);
+      if (data.totals) set('stat-hours', formatNumber(data.totals.hours));
     })
     .catch(() => {});
 
   loadServers();
+  loadHome();
 })();

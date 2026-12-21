@@ -31,6 +31,103 @@ const GAME_SERVER_PORT = 1349;
 const GAME_SERVER_MODE = 'RP';
 const GAME_SERVER_MAXPLAYERS = 300;
 
+// ---------------- Контент сайта по умолчанию ----------------
+// Сайт «сам себя наполняет»: если в базе ещё нет сервера, акций, новостей
+// и акций-промо — при первом запуске они создаются автоматически.
+// Дальше всё уже живёт в базе (game_servers, stocks, announcements) и
+// правится через админку/API.
+const DEFAULT_STOCKS = [
+  {
+    ticker: 'RSE',
+    name: 'RASEIU Energy',
+    description: 'Главная энергетическая компания штата: заправки и заводы по всему RASEIU.',
+    price: 120,
+    growthPerHour: 0.012,
+  },
+  {
+    ticker: 'LSA',
+    name: 'Los Santos Autos',
+    description: 'Крупнейший автодилер штата — от бюджетных седанов до спортивных тачек.',
+    price: 85,
+    growthPerHour: 0.009,
+  },
+  {
+    ticker: 'SBK',
+    name: 'Sandy Bank',
+    description: 'Надёжный банк с отделениями в каждом городе и стабильными дивидендами.',
+    price: 210,
+    growthPerHour: 0.006,
+  },
+  {
+    ticker: 'MAL',
+    name: 'Malibu Club',
+    description: 'Легендарный ночной клуб и сеть развлекательных заведений.',
+    price: 64,
+    growthPerHour: 0.015,
+  },
+  {
+    ticker: 'TRN',
+    name: 'Transit RASEIU',
+    description: 'Транспортный холдинг: такси, автобусы и грузоперевозки между городами.',
+    price: 150,
+    growthPerHour: 0.008,
+  },
+  {
+    ticker: 'LVG',
+    name: 'Las Venturas Casino',
+    description: 'Казино и отели Лас-Вентураса — самая волатильная акция биржи.',
+    price: 310,
+    growthPerHour: 0.018,
+  },
+];
+
+const DEFAULT_NEWS = [
+  {
+    title: 'Запуск сайта и личных кабинетов',
+    body: 'Открыта регистрация аккаунтов. Теперь у каждого игрока есть свой профиль, баланс и статистика в одном месте.',
+  },
+  {
+    title: 'Открыт рынок акций RASEIU',
+    body: 'На бирже доступны акции компаний штата. Цены растут автоматически — покупайте выгодно и продавайте дороже.',
+  },
+  {
+    title: 'Торговая площадка игроков',
+    body: 'Продавайте транспорт, оружие, ресурсы и услуги другим игрокам. Подтвердите игровой профиль — и торговля открыта.',
+  },
+];
+
+// Акции (промо-предложения), которые показываются карточками на главной.
+const DEFAULT_PROMOS = [
+  {
+    title: 'VIP на 30 дней',
+    badge: '-30%',
+    description: 'Ускоренный доход, приоритетный вход на сервер и уникальный чат. Оформите через личный кабинет.',
+    price: 'от 199 ₽',
+    accent: 'blue',
+  },
+  {
+    title: 'GoldVIP',
+    badge: 'Хит',
+    description: 'Больше слотов транспорта, увеличенный банк и бонусы к зарплате каждый час.',
+    price: 'от 499 ₽',
+    accent: 'gold',
+  },
+  {
+    title: 'PremiumVIP+',
+    badge: 'Максимум',
+    description: 'Все возможности GoldVIP плюс эксклюзивный транспорт, скин и поддержка без очереди.',
+    price: 'от 899 ₽',
+    accent: 'violet',
+  },
+  {
+    title: 'Стартовый капитал',
+    badge: 'Новичкам',
+    description: 'Новым игрокам — бонус на первый транспорт и стартовый набор для быстрого старта в штате.',
+    price: 'бесплатно',
+    accent: 'green',
+  },
+];
+
 // ---------------- Проверка игрового аккаунта (ник + пароль) ----------------
 // Сайт сверяет логин/пароль игрового аккаунта двумя способами (что задано):
 //  1) gameServerUrl — игровой сервер сам отвечает на /api/account/verify (HTTP-мост);
@@ -264,6 +361,13 @@ try {
       updated_at TEXT NOT NULL
     )
   `);
+  // Настройки сайта (флаги «начальные данные уже засеяны» и т.п.)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )
+  `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS service_sync_queue (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -366,6 +470,117 @@ function saveJsonStore() {
       /* read-only ФС — просто держим в памяти */
     }
   }
+}
+
+// ---------------- Настройки сайта (ключ-значение) ----------------
+
+function getSetting(key, fallback = null) {
+  if (db) {
+    const row = db.prepare('SELECT value FROM site_settings WHERE key = ?').get(key);
+    return row ? row.value : fallback;
+  }
+  jsonStore.siteSettings ||= {};
+  return jsonStore.siteSettings[key] ?? fallback;
+}
+
+function setSetting(key, value) {
+  const str = String(value);
+  if (db) {
+    db.prepare(`
+      INSERT INTO site_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(key, str);
+    return;
+  }
+  jsonStore.siteSettings ||= {};
+  jsonStore.siteSettings[key] = str;
+  saveJsonStore();
+}
+
+// Автонаполнение сайта при первом запуске: сервер, акции, новости.
+// Вызывается один раз после инициализации хранилища.
+function seedDefaultContent() {
+  if (getSetting('seeded_v1') === '1') return;
+
+  // 1. Сервер из server.cfg (если таблица game_servers пустая)
+  try {
+    const hasServer = db
+      ? Number(db.prepare('SELECT COUNT(*) AS c FROM game_servers').get().c) > 0
+      : (jsonStore.gameServers || []).length > 0;
+    if (!hasServer) {
+      if (db) {
+        db.prepare('INSERT INTO game_servers (name, host, port, mode, max_players) VALUES (?, ?, ?, ?, ?)')
+          .run(GAME_SERVER_NAME, GAME_SERVER_HOST, GAME_SERVER_PORT, GAME_SERVER_MODE, GAME_SERVER_MAXPLAYERS);
+      } else {
+        jsonStore.gameServers = jsonStore.gameServers || [];
+        jsonStore.gameServers.push({
+          id: 1, name: GAME_SERVER_NAME, host: GAME_SERVER_HOST, port: GAME_SERVER_PORT,
+          mode: GAME_SERVER_MODE, max_players: GAME_SERVER_MAXPLAYERS, online: 0, is_online: 0,
+        });
+      }
+      console.log('✓ Добавлен игровой сервер из server.cfg');
+    }
+  } catch (err) {
+    console.log('⚠ seed game_servers:', err.message);
+  }
+
+  // 2. Акции биржи (если ещё нет ни одной)
+  try {
+    const hasStocks = db
+      ? Number(db.prepare('SELECT COUNT(*) AS c FROM stocks WHERE is_active = 1').get().c) > 0
+      : (jsonStore.stocks || []).some((s) => Number(s.is_active) !== 0);
+    if (!hasStocks) {
+      for (const st of DEFAULT_STOCKS) {
+        if (findStockByTicker(st.ticker)) continue;
+        createStock({ ...st, createdBy: 'system' });
+      }
+      console.log(`✓ Добавлены стартовые акции биржи (${DEFAULT_STOCKS.length})`);
+    }
+  } catch (err) {
+    console.log('⚠ seed stocks:', err.message);
+  }
+
+  // 3. Игровые порты (PUSH-статус) — если их ещё нет
+  try {
+    const actual = db ? listGameServers() : (jsonStore.gameServers || []);
+    if (actual.length) updateGameServer(actual[0].id, { online: 0, isOnline: false });
+  } catch { /* ignore */ }
+
+  setSetting('seeded_v1', '1');
+}
+
+// Новости на главной: если в объявлениях есть записи — показываем их,
+// иначе встроенные стартовые новости. Промо-акции хранятся в настройках
+// (promos_json), если их нет — берутся встроенные.
+function listSiteNews() {
+  const posts = listAnnouncements().slice(0, 4).map((a) => ({
+    id: Number(a.id),
+    title: a.title,
+    body: a.body,
+    author: a.author || '',
+    createdAt: a.created_at,
+    pinned: Boolean(Number(a.pinned)),
+  }));
+  if (posts.length) return posts;
+  return DEFAULT_NEWS.map((n, i) => ({
+    id: -(i + 1),
+    title: n.title,
+    body: n.body,
+    author: 'RASEIU',
+    createdAt: new Date().toISOString(),
+    pinned: false,
+  }));
+}
+
+function listSitePromos() {
+  const raw = getSetting('promos_json', '');
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr;
+    } catch { /* ignore */ }
+  }
+  return DEFAULT_PROMOS;
 }
 
 // ---------------- Иерархия должностей ----------------
@@ -989,10 +1204,14 @@ function scheduleServiceSync(delayMs = 200) {
 // ---------------- Данные игрового сервера (SA-MP) ----------------
 
 function listGamePlayers() {
-  if (db) {
-    return db.prepare('SELECT * FROM game_players ORDER BY hours_played DESC, kills DESC').all();
-  }
-  return [...jsonStore.gamePlayers].sort((a, b) => (b.hours_played || 0) - (a.hours_played || 0));
+  const cols = db
+    ? db.prepare('SELECT * FROM game_players ORDER BY hours_played DESC, kills DESC').all()
+    : [...jsonStore.gamePlayers].sort((a, b) => (b.hours_played || 0) - (a.hours_played || 0));
+  // В базах мода вместо названия фракции хранится числовой ID (0 = нет фракции)
+  return cols.map((p) => ({
+    ...p,
+    faction: p.faction && !isNaN(Number(p.faction)) ? (Number(p.faction) > 0 ? `Фракция #${Number(p.faction)}` : null) : (p.faction || null),
+  }));
 }
 
 function upsertGamePlayer(data) {
@@ -1390,6 +1609,161 @@ async function fetchAccountsTop(limit = 10) {
   }
 }
 
+// Суммарная статистика по всем игровым аккаунтам (таблица accounts в MySQL).
+// Возвращает { accounts, online, totalHours, totalMoney, totalRub, maxLevel } или null.
+async function fetchGameAggregateStats() {
+  if (!GAME_MYSQL_ENABLED) return null;
+  const pool = getMysqlPool();
+  if (!pool) return null;
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    const [rows] = await conn.query(`
+      SELECT
+        COUNT(*) AS accounts,
+        COALESCE(SUM(CASE WHEN online = 1 THEN 1 ELSE 0 END), 0) AS online,
+        COALESCE(SUM(COALESCE(totalhour, 0) + COALESCE(game_for_hour, 0)), 0) AS total_hours,
+        COALESCE(SUM(COALESCE(money, 0)), 0) AS total_money,
+        COALESCE(SUM(COALESCE(rub, 0)), 0) AS total_rub,
+        COALESCE(MAX(level), 0) AS max_level
+      FROM accounts`);
+    const r = rows && rows[0];
+    if (!r) return null;
+    return {
+      accounts: Number(r.accounts) || 0,
+      online: Number(r.online) || 0,
+      totalHours: Number(r.total_hours) || 0,
+      totalMoney: Number(r.total_money) || 0,
+      totalRub: Number(r.total_rub) || 0,
+      maxLevel: Number(r.max_level) || 0,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// Полный список игроков из таблицы accounts (MySQL) для страницы статистики.
+async function fetchAccountsAll(limit = 200) {
+  if (!GAME_MYSQL_ENABLED) return [];
+  const pool = getMysqlPool();
+  if (!pool) return [];
+  const lim = Math.max(1, Math.min(1000, Number(limit) || 200));
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    const sql = `
+      SELECT name, level, totalhour, game_for_hour, money, bank, rub,
+             premium, admin, online, dmz_kills, capt_kills, last_login
+      FROM accounts
+      ORDER BY (COALESCE(totalhour, 0) + COALESCE(game_for_hour, 0)) DESC, level DESC
+      LIMIT ${lim}`;
+    const [rows] = await conn.query(sql);
+    return rows.map((r) => ({
+      nickname: r.name,
+      level: Number(r.level) || 1,
+      hours: Number(r.totalhour) || Number(r.game_for_hour) || 0,
+      money: Number(r.money) || 0,
+      bank: Number(r.bank) || 0,
+      rub: Number(r.rub) || 0,
+      premium: Number(r.premium) || 0,
+      admin: Number(r.admin) || 0,
+      online: Number(r.online) === 1,
+      kills: (Number(r.dmz_kills) || 0) + (Number(r.capt_kills) || 0),
+      deaths: 0,
+      faction: null,
+      lastLogin: r.last_login ? new Date(Number(r.last_login) * 1000).toISOString() : null,
+    }));
+  } catch {
+    return [];
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// ---------------- Единый аккаунт сайт + игра (MySQL accounts) ----------------
+// Сайт работает напрямую с таблицей accounts игрового мода:
+//  - ищет аккаунт по нику (регистр не важен);
+//  - создаёт новый игровой аккаунт по той же схеме, что и auth_brpro.inc
+//    (SHA256_PassHash(password, salt), соль 10 символов, INSERT как в моде);
+//  - проверка пароля — gamePasswordMatches (схема 'samp').
+
+async function findAccountsNickname(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick || !GAME_MYSQL_ENABLED) return null;
+  const pool = getMysqlPool();
+  if (!pool) return null;
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    // Сравнение без учёта регистра:
+    const [rows] = await conn.execute(
+      'SELECT name FROM accounts WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [nick]
+    );
+    return rows && rows.length ? rows[0].name : null;
+  } catch {
+    return null;
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// Создание игрового аккаунта в MySQL тем же способом, что мод при регистрации
+// (auth_brpro.inc: BRAuth_InsertAccount). Возвращает { ok, nickname } или { ok:false, error }.
+async function createGameAccountMysql(nickname, password, ip) {
+  const nick = String(nickname || '').trim();
+  const pass = String(password || '');
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(nick)) {
+    return { ok: false, error: 'Ник: 3–24 символа, латиница, цифры и «_».' };
+  }
+  if (pass.length < 6 || pass.length > 64) {
+    return { ok: false, error: 'Пароль должен быть от 6 до 64 символов.' };
+  }
+  if (!GAME_MYSQL_ENABLED) return { ok: false, error: 'База игрового сервера не настроена.' };
+  const pool = getMysqlPool();
+  if (!pool) return { ok: false, error: 'MySQL недоступен на сайте.' };
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    const [exists] = await conn.execute(
+      'SELECT id FROM accounts WHERE LOWER(name) = LOWER(?) LIMIT 1', [nick]
+    );
+    if (exists && exists.length) {
+      return { ok: false, conflict: true, error: 'Игрок с таким ником уже зарегистрирован на сервере. Войдите через «Вход через сервер».' };
+    }
+    // Соль — 10 печатных символов, как в моде (random(79)+47)
+    const alphabet = '0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~';
+    let salt = '';
+    for (let i = 0; i < 10; i++) salt += alphabet[crypto.randomInt(0, alphabet.length)];
+    const hash = crypto.createHash('sha256').update(pass + salt).digest('hex').toUpperCase();
+    const now = Math.floor(Date.now() / 1000);
+    const ipStr = String(ip || '127.0.0.1').slice(0, 16);
+    // Набор колонок — точно как в auth_brpro.inc (new-registration insert).
+    const [res] = await conn.execute(
+      `INSERT INTO accounts
+        (name, password, salt, email, refer, sex, skin, reg_time, reg_ip, last_ip, last_login,
+         money, rub, level, premium, premium_date, car_slots, driving_lic, weapon_lic, case_rewards, case_bonus_rewards)
+       VALUES (?, ?, ?, 'None', 0, 0, 0, ?, ?, ?, ?, 0, 0, 1, 0, 0, 20, 1, 1, '', '')`,
+      [nick, hash, salt, now, ipStr, ipStr, now]
+    );
+    const insertId = res && res.insertId ? Number(res.insertId) : 0;
+    // Настройка «пола/скина» (как хлыст мода) и онлайна
+    try {
+      await conn.execute('UPDATE accounts SET online = 0 WHERE id = ?', [insertId]);
+    } catch { /* ignore */ }
+    return { ok: true, nickname: nick, id: insertId };
+  } catch (err) {
+    if (err && err.code === 'ER_DUP_ENTRY') {
+      return { ok: false, conflict: true, error: 'Игрок с таким ником уже зарегистрирован на сервере.' };
+    }
+    return { ok: false, error: 'Не удалось создать игровой аккаунт: ' + (err && err.message ? err.message : 'ошибка базы') };
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
 // Единая точка проверки игрового аккаунта: сначала HTTP-мост, затем MySQL.
 async function verifyGameAccount(nickname, password) {
   if (GAME_SERVER_URL) {
@@ -1425,6 +1799,43 @@ function findUserByGameNickname(nickname) {
   return (jsonStore.users || []).find(
     (u) => String(u.game_nickname || '').toLowerCase() === nick.toLowerCase()
   );
+}
+
+// Имена игроков, реально существующих в MySQL (accounts) — короткий кеш,
+// чтобы не ходить в базу лишний раз при привязке/входе.
+const accountsNameCache = new Map();
+const ACCOUNTS_NAME_CACHE_MS = 60_000;
+async function accountsNameExists(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick || !GAME_MYSQL_ENABLED) return false;
+  const key = nick.toLowerCase();
+  const hit = accountsNameCache.get(key);
+  if (hit && Date.now() - hit.at < ACCOUNTS_NAME_CACHE_MS) return hit.ok;
+  const real = await findAccountsNickname(nick);
+  accountsNameCache.set(key, { ok: Boolean(real), at: Date.now() });
+  return Boolean(real);
+}
+
+// Привязать игровой профиль к аккаунту сайта: если профиль уже есть в
+// game_players — связываем, иначе создаём локальную запись из ответа игры
+// или из MySQL accounts (минимальные данные).
+async function linkGameProfileFromGame(userId, nickname, verifiedPlayer = null) {
+  const nick = String(nickname || '').trim();
+  let player = findGamePlayerByNickname(nick);
+  if (!player && !verifiedPlayer && await accountsNameExists(nick)) {
+    const stats = await fetchAccountsGameStats(nick);
+    upsertGamePlayer({
+      nickname: nick,
+      level: stats ? stats.level : 1,
+      money: stats ? stats.money : 0,
+      rubBalance: stats ? stats.rub : 0,
+      hoursPlayed: stats ? stats.hoursPlayed : 0,
+      kills: stats ? stats.kills : 0,
+      deaths: stats ? stats.deaths : 0,
+    });
+    player = findGamePlayerByNickname(nick);
+  }
+  return linkGameProfile(userId, nick, verifiedPlayer);
 }
 
 function linkGameProfile(userId, nickname, verifiedPlayer = null) {
@@ -2349,6 +2760,68 @@ setInterval(() => {
 
 // ---------------- API ----------------
 
+// Единый вход через игровой аккаунт: ник + пароль из MySQL/HTTP-моста.
+// Используется и для «Входа через сервер», и как запасной вариант обычного входа.
+async function gameLoginFlow(req, res, nickname, password, opts = {}) {
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(nickname)) {
+    return sendJson(res, 400, { error: 'Ник: 3–24 символа, латиница, цифры и «_».' });
+  }
+  if (!password) {
+    return sendJson(res, 400, { error: 'Введите пароль.' });
+  }
+  if (!GAME_ACCOUNT_VERIFY_ENABLED) {
+    return sendJson(res, 501, {
+      error: 'Проверка игрового аккаунта не настроена. Обратитесь к администрации сайта.',
+    });
+  }
+
+  // Проверяем ник + пароль на игровом сервере
+  const check = await verifyGameAccount(nickname, password);
+  if (!check.ok) {
+    return sendJson(res, check.status || 401, { error: check.error });
+  }
+  const verifiedPlayer = (check.player && typeof check.player === 'object') ? check.player : {};
+  const realNick = (typeof check.player === 'string' && check.player) || verifiedPlayer.nickname || nickname;
+
+  // 1. Аккаунт уже привязан к этому игровому нику
+  let user = findUserByGameNickname(realNick);
+
+  // 2. Аккаунт сайта с таким же ником (без привязки) — привязываем
+  if (!user) {
+    user = findUserByUsername(realNick);
+    if (user) {
+      if (user.game_nickname && String(user.game_nickname).toLowerCase() !== realNick.toLowerCase()) {
+        return sendJson(res, 409, { error: 'Этот ник уже занят другим аккаунтом сайта.' });
+      }
+      await linkGameProfileFromGame(user.id, realNick, verifiedPlayer);
+    }
+  }
+
+  // 3. Новый игрок — создаём аккаунт сайта и привязываем профиль.
+  //    Пароль сайта совпадает с игровым — потом можно входить и обычным входом.
+  if (!user) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const userId = createUser(realNick || nickname, hashPassword(password, salt), salt, 0);
+    const linked = await linkGameProfileFromGame(userId, realNick, verifiedPlayer);
+    if (linked.error) {
+      if (db) db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      return sendJson(res, 400, { error: linked.error });
+    }
+    user = findUserById(userId);
+  }
+
+  if (!user) return sendJson(res, 500, { error: 'Не удалось создать аккаунт.' });
+
+  const token = createSession(user.id);
+  scheduleServiceSync(0);
+  return sendJson(
+    res,
+    200,
+    { ok: true, user: { id: user.id, username: user.username, gameNickname: user.game_nickname || realNick || nickname } },
+    { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) }
+  );
+}
+
 async function handleApi(req, res, pathname) {
   const cookies = parseCookies(req);
 
@@ -2365,13 +2838,51 @@ async function handleApi(req, res, pathname) {
     if (password.length < 6) {
       return sendJson(res, 400, { error: 'Пароль должен быть не короче 6 символов.' });
     }
+    if (password.length > 64) {
+      return sendJson(res, 400, { error: 'Пароль должен быть не длиннее 64 символов.' });
+    }
+
+    // 1. Проверяем, нет ли такого аккаунта на сайте или на игровом сервере
     if (findUserByUsername(username)) {
       return sendJson(res, 409, { error: 'Такой никнейм уже занят.' });
     }
+    if (findUserByGameNickname(username)) {
+      return sendJson(res, 409, { error: 'Этот игровой ник уже привязан к аккаунту сайта. Войдите через «Вход через сервер».' });
+    }
+    if (GAME_MYSQL_ENABLED) {
+      const existingNick = await findAccountsNickname(username);
+      if (existingNick) {
+        return sendJson(res, 409, { error: 'Игрок с таким ником уже зарегистрирован на сервере. Войдите через «Вход через сервер».' });
+      }
+    }
+
+    // 2. Создаём аккаунт на сайте
     const salt = crypto.randomBytes(16).toString('hex');
     const userId = createUser(username, hashPassword(password, salt), salt, 0);
+
+    // 3. Внутриигровой аккаунт в MySQL (с тем же ником и паролем):
+    // теперь один аккаунт работает и на сайте, и в игре.
+    let gameAccountCreated = false;
+    if (GAME_MYSQL_ENABLED) {
+      const created = await createGameAccountMysql(username, password, clientIp(req));
+      if (created.ok) {
+        gameAccountCreated = true;
+        await linkGameProfileFromGame(userId, created.nickname || username);
+      } else if (created.conflict) {
+        // Ник успели занять только что — откатываем аккаунт сайта
+        if (db) db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+        return sendJson(res, 409, { error: created.error });
+      }
+      // Неудача с базой игры не ломает регистрацию сайта — вернём предупреждение
+    }
+
     const token = createSession(userId);
-    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) });
+    return sendJson(
+      res,
+      200,
+      { ok: true, gameAccountCreated },
+      { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) }
+    );
   }
 
   if (pathname === '/api/login' && req.method === 'POST') {
@@ -2381,10 +2892,20 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
-    const user = findUserByUsername(username);
-    const expected = user ? Buffer.from(user.password_hash, 'hex') : null;
-    const actual = user ? Buffer.from(hashPassword(password, user.salt), 'hex') : null;
-    if (!user || !expected || expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    let user = findUserByUsername(username);
+    let ok = false;
+    if (user) {
+      const expected = Buffer.from(user.password_hash, 'hex');
+      const actual = Buffer.from(hashPassword(password, user.salt), 'hex');
+      ok = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    }
+
+    // Если на сайте аккаунта ещё нет — пробуем войти игровым аккаунтом
+    // (тот же ник + пароль), как через «Вход через сервер».
+    if (!ok && !user) {
+      return gameLoginFlow(req, res, username, password, { silentNoGame: false });
+    }
+    if (!ok) {
       return sendJson(res, 401, { error: 'Неверный никнейм или пароль.' });
     }
     const token = createSession(user.id);
@@ -2470,18 +2991,25 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/stats' && req.method === 'GET') {
     // Чистая статистика: никаких пользовательских данных и привилегий.
     const servers = listGameServers();
-    const online = servers.reduce((sum, s) => sum + (Number(s.online) || 0), 0);
     const serversOnline = servers.filter((s) => Number(s.is_online) === 1).length;
 
-    let registered = 0;
+    // Статистика игрового мира из базы мода (accounts): аккаунты, онлайн, часы, деньги
+    const agg = await fetchGameAggregateStats();
+
+    let siteRegistered = 0;
     if (db) {
-      registered = Number(db.prepare('SELECT COUNT(*) AS c FROM users').get().c) || 0;
+      siteRegistered = Number(db.prepare('SELECT COUNT(*) AS c FROM users').get().c) || 0;
     } else {
-      registered = (jsonStore.users || []).length;
+      siteRegistered = (jsonStore.users || []).length;
     }
 
-    // Топ игроков по часам в игре: сначала данные игрового сервера (game_players),
-    // а если их ещё нет — берём напрямую из базы мода (accounts).
+    // Онлайн: живой опрос SA-MP, если он ответил, иначе сумма из базы (accounts.online)
+    const queryOnline = servers.reduce((sum, s) => sum + (Number(s.online) || 0), 0);
+    const dbOnline = agg ? agg.online : 0;
+    const online = Math.max(queryOnline, dbOnline);
+    const registered = agg ? agg.accounts : siteRegistered;
+
+    // Топ игроков по часам: сначала game_players, если пусто — напрямую из accounts
     let top = listGamePlayers().slice(0, 10).map((p) => ({
       nickname: p.nickname,
       level: Number(p.level) || 1,
@@ -2497,11 +3025,44 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, {
       online,
       registered,
+      siteRegistered,
       peak: Number(getSiteStat('peak_online', 0)) || 0,
       serversOnline,
       serversTotal: servers.length,
       top,
+      totals: {
+        accounts: registered,
+        hours: agg ? agg.totalHours : 0,
+        money: agg ? agg.totalMoney : 0,
+        rub: agg ? agg.totalRub : 0,
+        maxLevel: agg ? agg.maxLevel : 0,
+      },
     });
+  }
+
+  // Полная таблица игроков игрового мира (MySQL accounts) для страницы статистики
+  if (pathname === '/api/game/players-all' && req.method === 'GET') {
+    const url = new URL(req.url, 'http://localhost');
+    const limit = Number(url.searchParams.get('limit')) || 200;
+    const rows = await fetchAccountsAll(limit);
+    return sendJson(res, 200, rows);
+  }
+
+  // Главная страница: новости, промо-акции и топ биржи в одном запросе
+  if (pathname === '/api/home' && req.method === 'GET') {
+    const news = listSiteNews();
+    const promos = listSitePromos();
+    let stocks = [];
+    try {
+      stocks = listStocks().map((s) => ({
+        id: Number(s.id),
+        ticker: s.ticker,
+        name: s.name,
+        price: roundMoney(Number(s.price) || 0),
+        growth24h: roundMoney((Math.pow(1 + (Number(s.growth_per_hour) || 0), 24) - 1) * 100),
+      }));
+    } catch { /* ignore */ }
+    return sendJson(res, 200, { news, promos, stocks });
   }
 
   if (pathname === '/api/ranks-list' && req.method === 'GET') {
@@ -2953,62 +3514,7 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const nickname = String(body.nickname || '').trim();
     const password = String(body.password || '');
-
-    if (!/^[a-zA-Z0-9_]{3,24}$/.test(nickname)) {
-      return sendJson(res, 400, { error: 'Ник: 3–24 символа, латиница, цифры и «_».' });
-    }
-    if (!password) {
-      return sendJson(res, 400, { error: 'Введите пароль от игрового аккаунта.' });
-    }
-    if (!GAME_ACCOUNT_VERIFY_ENABLED) {
-      return sendJson(res, 501, {
-        error: 'Проверка игрового аккаунта не настроена. Войдите через обычный вход или обратитесь к администрации сайта.',
-      });
-    }
-
-    // Проверяем ник + пароль на игровом сервере
-    const check = await verifyGameAccount(nickname, password);
-    if (!check.ok) {
-      return sendJson(res, check.status || 401, { error: check.error });
-    }
-    const verifiedPlayer = (check.player && typeof check.player === 'object') ? check.player : {};
-
-    // 1. Аккаунт уже привязан к этому игровому нику
-    let user = findUserByGameNickname(nickname);
-
-    // 2. Аккаунт сайта с таким же ником (без привязки) — привязываем
-    if (!user) {
-      user = findUserByUsername(nickname);
-      if (user) {
-        if (user.game_nickname && String(user.game_nickname).toLowerCase() !== nickname.toLowerCase()) {
-          return sendJson(res, 409, { error: 'Этот ник уже занят другим аккаунтом сайта.' });
-        }
-        const linked = linkGameProfile(user.id, nickname, verifiedPlayer);
-        if (linked.error) return sendJson(res, 400, { error: linked.error });
-      }
-    }
-
-    // 3. Новый игрок — создаём аккаунт сайта и привязываем профиль
-    if (!user) {
-      const salt = crypto.randomBytes(16).toString('hex');
-      const randomPassword = crypto.randomBytes(32).toString('hex');
-      const userId = createUser(nickname, hashPassword(randomPassword, salt), salt, 0);
-      const linked = linkGameProfile(userId, nickname, verifiedPlayer);
-      if (linked.error) return sendJson(res, 400, { error: linked.error });
-      user = findUserById(userId);
-    }
-
-    if (!user) return sendJson(res, 500, { error: 'Не удалось создать аккаунт.' });
-
-    const token = createSession(user.id);
-    // Аккаунт привязан к игровому нику — досылаем на игровой сервер активные услуги
-    scheduleServiceSync(0);
-    return sendJson(
-      res,
-      200,
-      { ok: true, user: { id: user.id, username: user.username, gameNickname: nickname } },
-      { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) }
-    );
+    return gameLoginFlow(req, res, nickname, password);
   }
 
   if (pathname === '/api/game/link' && req.method === 'POST') {
@@ -3037,7 +3543,7 @@ async function handleApi(req, res, pathname) {
       verifiedPlayer = check.player;
     }
 
-    const result = linkGameProfile(user.id, nickname, verifiedPlayer);
+    const result = await linkGameProfileFromGame(user.id, nickname, verifiedPlayer);
     if (result.error) return sendJson(res, 400, { error: result.error });
     return sendJson(res, 200, result);
   }
@@ -3328,7 +3834,9 @@ server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? 'localhost' : HOST;
   console.log(`Сервер запущен: http://${shown}:${PORT}`);
   console.log(`Форум: ${FORUM_URL}`);
-  // Автоматический опрос игрового сервера (онлайн/статус) сразу и раз в 15 секунд
+  // Автонаполнение сайта при первом запуске (сервер, акции, новости)
+  try { seedDefaultContent(); } catch (err) { console.log('⚠ seed:', err.message); }
+  // Сразу спрашиваем реальный онлайн игрового сервера, дальше — раз в 15 секунд
   refreshGameServersOnline().catch(() => {});
   setInterval(() => { refreshGameServersOnline().catch(() => {}); }, SERVER_QUERY_INTERVAL_MS).unref();
 });

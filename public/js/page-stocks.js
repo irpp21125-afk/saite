@@ -275,6 +275,25 @@
     loadStocks();
     loadPortfolio();
 
+    // common.js грузит пользователя асинхронно — когда готов, перерисовываем
+    // таблицу, чтобы появились кнопки «Купить/Продать» и админ-панель.
+    let redrawn = false;
+    if (typeof loadCurrentUser === 'function') {
+      loadCurrentUser().then(() => {
+        redrawn = true;
+        const box = document.getElementById('stock-admin-box');
+        if (box && isAdmin()) box.style.display = 'block';
+        loadStocks();
+        loadPortfolio();
+      }).catch(() => {});
+    }
+    setTimeout(() => {
+      if (!redrawn && window.currentUser) {
+        loadStocks();
+        loadPortfolio();
+      }
+    }, 1500);
+
     // Цены растут сами — обновляем таблицу автоматически
     refreshTimer = setInterval(() => {
       loadStocks();

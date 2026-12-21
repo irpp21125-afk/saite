@@ -453,6 +453,13 @@ img, svg { display: block; max-width: 100%; }
 
 /* Полоса статистики */
 .stats-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+.stats-strip.stats-5 { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 960px) {
+  .stats-strip.stats-5 { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 760px) {
+  .stats-strip.stats-5 { grid-template-columns: repeat(2, 1fr); }
+}
 .stat-box {
   text-align: center;
   padding: 26px 12px;
@@ -462,6 +469,38 @@ img, svg { display: block; max-width: 100%; }
 }
 .stat-num { font-family: var(--font-head); font-size: 34px; color: var(--yellow); line-height: 1.1; }
 .stat-label { color: var(--muted); font-size: 13px; margin-top: 6px; }
+
+/* Промо-акции на главной */
+.promo-card { position: relative; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.promo-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(108, 184, 255, 0.16), transparent 60%);
+  pointer-events: none;
+}
+.promo-card.promo-gold::before { background: linear-gradient(135deg, rgba(255, 201, 60, 0.2), transparent 60%); }
+.promo-card.promo-violet::before { background: linear-gradient(135deg, rgba(143, 123, 255, 0.24), transparent 60%); }
+.promo-card.promo-green::before { background: linear-gradient(135deg, rgba(79, 214, 168, 0.18), transparent 60%); }
+.promo-card > * { position: relative; }
+.promo-badge {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(108, 184, 255, 0.16);
+  border: 1px solid rgba(108, 184, 255, 0.45);
+  color: var(--accent);
+}
+.promo-gold .promo-badge { background: rgba(255, 201, 60, 0.16); border-color: rgba(255, 201, 60, 0.5); color: #ffd166; }
+.promo-violet .promo-badge { background: rgba(143, 123, 255, 0.18); border-color: rgba(143, 123, 255, 0.55); color: #d9c8ff; }
+.promo-green .promo-badge { background: rgba(79, 214, 168, 0.16); border-color: rgba(79, 214, 168, 0.5); color: var(--green); }
+.promo-card h3 { font-size: 16px; }
+.promo-card p { flex: 1; }
+.promo-price { font-family: var(--font-head); font-size: 20px; color: var(--yellow); }
 
 /* Новости */
 .news-card { display: flex; gap: 18px; align-items: flex-start; }

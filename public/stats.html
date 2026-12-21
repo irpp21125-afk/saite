@@ -58,15 +58,34 @@
           </div>
           <div class="stat-box">
             <div class="stat-num" id="stat-registered">0</div>
-            <div class="stat-label">Аккаунтов</div>
+            <div class="stat-label">Аккаунтов в игре</div>
           </div>
           <div class="stat-box">
             <div class="stat-num" id="stat-peak">0</div>
             <div class="stat-label">Рекорд онлайна</div>
           </div>
           <div class="stat-box">
-            <div class="stat-num" id="stat-servers">0/2</div>
+            <div class="stat-num" id="stat-servers">0/1</div>
             <div class="stat-label">Серверов онлайн</div>
+          </div>
+        </div>
+
+        <div class="stats-strip" style="margin-top: 18px;">
+          <div class="stat-box">
+            <div class="stat-num" id="stat-hours">0</div>
+            <div class="stat-label">Часов в игре (всего)</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-money">0</div>
+            <div class="stat-label">Денег у игроков</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-rub">0</div>
+            <div class="stat-label">Донат-баланс, ₽</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-maxlevel">0</div>
+            <div class="stat-label">Максимальный уровень</div>
           </div>
         </div>
       </section>
@@ -108,6 +127,32 @@
               <tr><td colspan="6" style="color: var(--muted); text-align: center;">Загрузка...</td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="section" style="padding-top: 0;">
+        <div class="panel">
+          <h3>🎮 Игроки из игры</h3>
+          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+            Актуальные данные из базы игрового сервера: часы, деньги, уровень и последний вход
+          </p>
+          <div style="overflow-x: auto;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th style="width: 60px;">#</th>
+                  <th>Никнейм</th>
+                  <th style="width: 90px;">Уровень</th>
+                  <th style="width: 110px;">Часы</th>
+                  <th style="width: 140px;">Деньги</th>
+                  <th style="width: 100px;">Статус</th>
+                </tr>
+              </thead>
+              <tbody id="game-all-body">
+                <tr><td colspan="6" style="color: var(--muted); text-align: center;">Загрузка...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
