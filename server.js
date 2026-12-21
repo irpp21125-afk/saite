@@ -22,10 +22,6 @@ const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 // Ключ для интеграции с игровым сервером SA-MP.
 // Задаётся переменной окружения GAME_API_KEY на хостинге.
 const GAME_API_KEY = process.env.GAME_API_KEY || 'change-me-game-key';
-// Адрес игрового сервера для проверки профиля по нику и паролю.
-// Если не задан, игровой профиль проверяется только по наличию игрока
-// в таблице game_players (данные присылает сам игровой сервер).
-const GAME_SERVER_URL = String(process.env.GAME_SERVER_URL || '').replace(/\/+$/, '');
 const GAME_VERIFY_TIMEOUT_MS = 8000;
 
 // Реальный игровой сервер из server.cfg — сайт показывает именно его.
@@ -34,6 +30,70 @@ const GAME_SERVER_HOST = '185.207.214.14';
 const GAME_SERVER_PORT = 1349;
 const GAME_SERVER_MODE = 'RP';
 const GAME_SERVER_MAXPLAYERS = 300;
+
+// ---------------- Проверка игрового аккаунта (ник + пароль) ----------------
+// Сайт сверяет логин/пароль игрового аккаунта двумя способами (что задано):
+//  1) gameServerUrl — игровой сервер сам отвечает на /api/account/verify (HTTP-мост);
+//  2) mysql         — сайт напрямую подключается к базе игрового сервера (MySQL).
+// Если ничего не задано, вход через игровой сервер отключён (впускает только обычный вход).
+//
+// Настройки можно задать двумя способами — файл game-config.json (проще)
+// или переменные окружения хостинга (GAME_MYSQL_* / GAME_SERVER_URL).
+//
+// Пример game-config.json:
+// {
+//   "mysql": {
+//     "host": "127.0.0.1",
+//     "port": 3306,
+//     "user": "root",
+//     "password": "пароль_от_базы",
+//     "database": "база_игрового_сервера",
+//     "table": "Users",            // необязательно — определим сами
+//     "nickCol": "Name",           // необязательно — определим сами
+//     "passCol": "Password",       // необязательно — определим сами
+//     "hash": "md5"                // md5 | sha256 | sha1 | plain | auto
+//   },
+//   "gameServerUrl": "https://адрес-игрового-сервера"
+// }
+const GAME_CONFIG_FILE = path.join(__dirname, 'game-config.json');
+
+function readGameConfigFile() {
+  try {
+    if (!fs.existsSync(GAME_CONFIG_FILE)) return {};
+    // Убираем BOM (его добавляют некоторые редакторы/блокнот Windows)
+    const raw = fs.readFileSync(GAME_CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) {
+    console.log('⚠ game-config.json не прочитан:', err.message);
+    return {};
+  }
+}
+
+const GAME_CONFIG = readGameConfigFile();
+const GAME_CFG_MYSQL = GAME_CONFIG.mysql || {};
+
+// Адрес игрового сервера для проверки профиля по нику и паролю (HTTP-мост).
+// Если не задан, игровой профиль проверяется только по наличию игрока
+// в таблице game_players (данные присылает сам игровой сервер).
+const GAME_SERVER_URL = String(
+  process.env.GAME_SERVER_URL || GAME_CONFIG.gameServerUrl || ''
+).replace(/\/+$/, '');
+
+const GAME_MYSQL = {
+  host: String(process.env.GAME_MYSQL_HOST || GAME_CFG_MYSQL.host || '').trim(),
+  port: Number(process.env.GAME_MYSQL_PORT || GAME_CFG_MYSQL.port) || 3306,
+  user: String(process.env.GAME_MYSQL_USER || GAME_CFG_MYSQL.user || '').trim(),
+  password: String(process.env.GAME_MYSQL_PASSWORD ?? GAME_CFG_MYSQL.password ?? ''),
+  database: String(process.env.GAME_MYSQL_DB || GAME_CFG_MYSQL.database || '').trim(),
+  table: String(process.env.GAME_MYSQL_TABLE || GAME_CFG_MYSQL.table || '').trim(),
+  nickCol: String(process.env.GAME_MYSQL_NICK_COL || GAME_CFG_MYSQL.nickCol || '').trim(),
+  passCol: String(process.env.GAME_MYSQL_PASS_COL || GAME_CFG_MYSQL.passCol || '').trim(),
+  hash: String(process.env.GAME_MYSQL_HASH || GAME_CFG_MYSQL.hash || 'md5').trim().toLowerCase(),
+};
+const GAME_MYSQL_ENABLED = Boolean(GAME_MYSQL.host && GAME_MYSQL.user && GAME_MYSQL.database);
+// Есть ли вообще способ проверить пароль игрового аккаунта
+const GAME_ACCOUNT_VERIFY_ENABLED = Boolean(GAME_SERVER_URL || GAME_MYSQL_ENABLED);
 
 // ---------------- Хранилище данных ----------------
 // Пытаемся использовать SQLite, если недоступен — fallback на JSON-файл
@@ -105,6 +165,13 @@ try {
       online INTEGER NOT NULL DEFAULT 0,
       is_online INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT
+    )
+  `);
+  // Простые пары ключ-значение для статистики сайта (рекорд онлайна и т.п.)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_stats (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     )
   `);
   // Торговая площадка
@@ -1032,6 +1099,169 @@ async function verifyGameLogin(nickname, password) {
   return { ok: true, player: (data.player && typeof data.player === 'object') ? data.player : {} };
 }
 
+// ---------------- Проверка аккаунта напрямую в MySQL игрового сервера ----------------
+// Сайт подключается к базе игрового сервера и сверяет ник + пароль.
+// Схема таблицы определяется автоматически (или задаётся через GAME_MYSQL_*).
+
+let mysqlPool = null;
+let mysqlSchema = null; // { table, nickCol, passCol } после определения
+
+// Типичные имена таблиц аккаунтов SA-MP — в порядке приоритета
+const ACCOUNT_TABLE_CANDIDATES = [
+  'Users', 'users', 'accounts', 'Accounts', 'account', 'user',
+  'players', 'Players', 'registrations', 'accounts_data',
+];
+const NICK_COLUMNS = ['Name', 'name', 'Nick', 'nick', 'Nickname', 'nickname', 'Username', 'username'];
+const PASS_COLUMNS = ['Password', 'password', 'Pass', 'pass', 'passwd', 'PasswordHash', 'password_hash', 'Hash', 'hash'];
+
+function getMysqlPool() {
+  if (!GAME_MYSQL_ENABLED) return null;
+  if (mysqlPool) return mysqlPool;
+  let mysql;
+  try {
+    mysql = require('mysql2/promise');
+  } catch {
+    console.log('⚠ mysql2 не установлен — проверка аккаунтов через MySQL недоступна (npm install mysql2)');
+    return null;
+  }
+  mysqlPool = mysql.createPool({
+    host: GAME_MYSQL.host,
+    port: GAME_MYSQL.port,
+    user: GAME_MYSQL.user,
+    password: GAME_MYSQL.password,
+    database: GAME_MYSQL.database,
+    waitForConnections: true,
+    connectionLimit: 5,
+    queueLimit: 0,
+    connectTimeout: 8000,
+    charset: 'utf8mb4',
+  });
+  return mysqlPool;
+}
+
+function pickColumn(colNames, preferred, fallbackRegex) {
+  for (const p of preferred) {
+    const found = colNames.find((c) => c.toLowerCase() === p.toLowerCase());
+    if (found) return found;
+  }
+  return colNames.find((c) => fallbackRegex.test(c)) || null;
+}
+
+// Определяем таблицу и колонки аккаунтов (кэшируем результат)
+async function resolveMysqlSchema() {
+  if (mysqlSchema) return mysqlSchema;
+  const pool = getMysqlPool();
+  if (!pool) return null;
+
+  // Всё задано явно — используем как есть
+  if (GAME_MYSQL.table && GAME_MYSQL.nickCol && GAME_MYSQL.passCol) {
+    mysqlSchema = { table: GAME_MYSQL.table, nickCol: GAME_MYSQL.nickCol, passCol: GAME_MYSQL.passCol };
+    return mysqlSchema;
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [tables] = await conn.query('SHOW TABLES');
+    const tableNames = tables.map((row) => Object.values(row)[0]).map(String);
+
+    const scoreTable = (t) => {
+      const idx = ACCOUNT_TABLE_CANDIDATES.findIndex((c) => c.toLowerCase() === t.toLowerCase());
+      return idx === -1 ? 999 : idx;
+    };
+    const candidates = GAME_MYSQL.table ? [GAME_MYSQL.table] : [...tableNames].sort((a, b) => scoreTable(a) - scoreTable(b));
+
+    for (const tableName of candidates) {
+      const [cols] = await conn.query(
+        'SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+        [GAME_MYSQL.database, tableName]
+      );
+      const colNames = cols.map((c) => c.name);
+      const nickCol = pickColumn(colNames, NICK_COLUMNS, /name|nick|user/i);
+      const passCol = pickColumn(colNames, PASS_COLUMNS, /pass|hash|pwd/i);
+      if (nickCol && passCol) {
+        mysqlSchema = {
+          table: GAME_MYSQL.table || tableName,
+          nickCol: GAME_MYSQL.nickCol || nickCol,
+          passCol: GAME_MYSQL.passCol || passCol,
+        };
+        console.log(`✓ Таблица аккаунтов MySQL: ${mysqlSchema.table} (${mysqlSchema.nickCol} / ${mysqlSchema.passCol})`);
+        return mysqlSchema;
+      }
+    }
+    return null;
+  } finally {
+    conn.release();
+  }
+}
+
+// Сравниваем введённый пароль с хэшем из базы (поддерживаем md5/sha256/авто/обычный текст)
+function gamePasswordMatches(stored, password) {
+  if (stored === null || stored === undefined) return false;
+  const s = String(stored).toLowerCase();
+  const mode = GAME_MYSQL.hash || 'auto';
+  const candidates = [];
+  if (mode === 'md5' || mode === 'auto') candidates.push(crypto.createHash('md5').update(password).digest('hex'));
+  if (mode === 'sha256' || mode === 'auto') candidates.push(crypto.createHash('sha256').update(password).digest('hex'));
+  if (mode === 'sha1' || mode === 'auto') candidates.push(crypto.createHash('sha1').update(password).digest('hex'));
+  if (mode === 'plain' || mode === 'auto') candidates.push(String(password).toLowerCase());
+  return candidates.some((c) => c === s);
+}
+
+// Проверка ник + пароль через MySQL. Возвращает { ok, player? } или { ok:false, error, status }.
+async function verifyGameAccountMysql(nickname, password) {
+  const pool = getMysqlPool();
+  if (!pool) {
+    return { ok: false, status: 500, error: 'Проверка аккаунтов через MySQL недоступна на сайте.' };
+  }
+  let schema;
+  try {
+    schema = await resolveMysqlSchema();
+  } catch (err) {
+    return { ok: false, status: 502, error: 'Не удалось подключиться к базе игрового сервера: ' + err.message };
+  }
+  if (!schema) {
+    return {
+      ok: false,
+      status: 500,
+      error: 'Не найдена таблица аккаунтов в базе игрового сервера. Задайте GAME_MYSQL_TABLE, GAME_MYSQL_NICK_COL и GAME_MYSQL_PASS_COL.',
+    };
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    const q = (id) => '`' + String(id).replace(/`/g, '``') + '`';
+    const sql = `SELECT ${q(schema.nickCol)} AS nick, ${q(schema.passCol)} AS pass FROM ${q(schema.table)} WHERE ${q(schema.nickCol)} = ? LIMIT 1`;
+    const [rows] = await conn.execute(sql, [nickname]);
+    if (!rows || !rows.length) {
+      return { ok: false, status: 401, error: 'Игрок с таким ником не найден на сервере.' };
+    }
+    if (!gamePasswordMatches(rows[0].pass, password)) {
+      return { ok: false, status: 401, error: 'Неверный пароль от игрового аккаунта.' };
+    }
+    return { ok: true, player: { nickname: rows[0].nick || nickname } };
+  } catch (err) {
+    return { ok: false, status: 502, error: 'Ошибка проверки аккаунта: ' + err.message };
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// Единая точка проверки игрового аккаунта: сначала HTTP-мост, затем MySQL.
+async function verifyGameAccount(nickname, password) {
+  if (GAME_SERVER_URL) {
+    return verifyGameLogin(nickname, password);
+  }
+  if (GAME_MYSQL_ENABLED) {
+    return verifyGameAccountMysql(nickname, password);
+  }
+  return {
+    ok: false,
+    status: 501,
+    error: 'Проверка игрового аккаунта не настроена. Войдите через обычный вход или обратитесь к администрации сайта.',
+  };
+}
+
 function findGamePlayerByNickname(nickname) {
   const nick = String(nickname || '').trim();
   if (!nick) return null;
@@ -1237,15 +1467,48 @@ function querySampServer(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
   });
 }
 
+// ---------------- Статистика сайта (ключ-значение) ----------------
+
+function getSiteStat(key, fallback = null) {
+  if (db) {
+    const row = db.prepare('SELECT value FROM site_stats WHERE key = ?').get(key);
+    return row ? row.value : fallback;
+  }
+  jsonStore.siteStats ||= {};
+  return jsonStore.siteStats[key] ?? fallback;
+}
+
+function setSiteStat(key, value) {
+  const str = String(value);
+  if (db) {
+    db.prepare(`
+      INSERT INTO site_stats (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(key, str);
+    return;
+  }
+  jsonStore.siteStats ||= {};
+  jsonStore.siteStats[key] = str;
+  saveJsonStore();
+}
+
+// Рекорд онлайна: обновляем, когда суммарный онлайн превышает текущий рекорд
+function trackOnlinePeak(totalOnline) {
+  const peak = Number(getSiteStat('peak_online', 0)) || 0;
+  if (totalOnline > peak) setSiteStat('peak_online', totalOnline);
+}
+
 let serverQueryInFlight = false;
 async function refreshGameServersOnline() {
   if (serverQueryInFlight) return;
   serverQueryInFlight = true;
   try {
     const servers = listGameServers();
+    let totalOnline = 0;
     for (const s of servers) {
       const info = await querySampServer(s.host, s.port);
       if (info) {
+        totalOnline += Number(info.online) || 0;
         updateGameServer(s.id, {
           online: info.online,
           isOnline: true,
@@ -1255,6 +1518,7 @@ async function refreshGameServersOnline() {
         updateGameServer(s.id, { online: 0, isOnline: false });
       }
     }
+    trackOnlinePeak(totalOnline);
   } catch {
     /* не роняем сайт из-за опроса игрового сервера */
   } finally {
@@ -1922,14 +2186,25 @@ async function handleApi(req, res, pathname) {
     const user = getSessionUser(cookies[SESSION_COOKIE]);
     if (!user) return sendJson(res, 200, { user: null });
 
-    // Игровые балансы BC и Руб подтягиваются из game_players (их присылает игровой сервер)
+    // Игровые балансы BC и Руб + статистика из game_players (их присылает игровой сервер)
     let gameBalance = { bc: 0, rub: 0 };
+    let gameStats = null;
     if (user.game_nickname) {
       const player = findGamePlayerByNickname(user.game_nickname);
       if (player) {
         gameBalance = {
           bc: Number(player.bc_balance) || 0,
           rub: Number(player.rub_balance) || 0,
+        };
+        gameStats = {
+          nickname: player.nickname,
+          level: Number(player.level) || 1,
+          money: Number(player.money) || 0,
+          hoursPlayed: Number(player.hours_played) || 0,
+          kills: Number(player.kills) || 0,
+          deaths: Number(player.deaths) || 0,
+          faction: player.faction || null,
+          lastSeen: player.last_seen || null,
         };
       }
     }
@@ -1944,6 +2219,7 @@ async function handleApi(req, res, pathname) {
         rank: rankName(user.rank_level),
         gameNickname: user.game_nickname || null,
         gameBalance,
+        gameStats,
         service: (() => {
           expireOverdueServices();
           const s = primaryUserService(user.id);
@@ -1970,13 +2246,34 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/stats' && req.method === 'GET') {
     // Чистая статистика: никаких пользовательских данных и привилегий.
+    const servers = listGameServers();
+    const online = servers.reduce((sum, s) => sum + (Number(s.online) || 0), 0);
+    const serversOnline = servers.filter((s) => Number(s.is_online) === 1).length;
+
+    let registered = 0;
+    if (db) {
+      registered = Number(db.prepare('SELECT COUNT(*) AS c FROM users').get().c) || 0;
+    } else {
+      registered = (jsonStore.users || []).length;
+    }
+
+    // Топ игроков по часам в игре (данные присылает игровой сервер)
+    const top = listGamePlayers().slice(0, 10).map((p) => ({
+      nickname: p.nickname,
+      level: Number(p.level) || 1,
+      hours: Number(p.hours_played) || 0,
+      kills: Number(p.kills) || 0,
+      deaths: Number(p.deaths) || 0,
+      faction: p.faction || null,
+    }));
+
     return sendJson(res, 200, {
-      online: 0,
-      registered: 0,
-      peak: 0,
-      serversOnline: 0,
-      serversTotal: 2,
-      top: [],
+      online,
+      registered,
+      peak: Number(getSiteStat('peak_online', 0)) || 0,
+      serversOnline,
+      serversTotal: servers.length,
+      top,
     });
   }
 
@@ -2420,34 +2717,46 @@ async function handleApi(req, res, pathname) {
   // ---------------- Интеграция с игровым сервером SA-MP ----------------
 
   if (pathname === '/api/game/login' && req.method === 'POST') {
-    // Вход по нику с игрового сервера: пароль не нужен,
-    // но ник обязан существовать в game_players (значит, игрок реально заходил в игру).
+    // Вход через игровой сервер: ник + пароль от игрового аккаунта.
+    // Сайт сверяет пару с базой игрового сервера (MySQL или HTTP-мост) и,
+    // если всё верно, впускает — создавая/привязывая аккаунт сайта.
     if (rateLimited(req, 15, 60_000)) {
       return sendJson(res, 429, { error: 'Слишком много попыток. Подождите минуту.' });
     }
     const body = await readJsonBody(req);
     const nickname = String(body.nickname || '').trim();
+    const password = String(body.password || '');
 
     if (!/^[a-zA-Z0-9_]{3,24}$/.test(nickname)) {
       return sendJson(res, 400, { error: 'Ник: 3–24 символа, латиница, цифры и «_».' });
     }
-
-    const player = findGamePlayerByNickname(nickname);
-    if (!player) {
-      return sendJson(res, 401, { error: 'Игрок с таким ником не найден на сервере. Зайдите в игру и повторите.' });
+    if (!password) {
+      return sendJson(res, 400, { error: 'Введите пароль от игрового аккаунта.' });
+    }
+    if (!GAME_ACCOUNT_VERIFY_ENABLED) {
+      return sendJson(res, 501, {
+        error: 'Проверка игрового аккаунта не настроена. Войдите через обычный вход или обратитесь к администрации сайта.',
+      });
     }
 
+    // Проверяем ник + пароль на игровом сервере
+    const check = await verifyGameAccount(nickname, password);
+    if (!check.ok) {
+      return sendJson(res, check.status || 401, { error: check.error });
+    }
+    const verifiedPlayer = (check.player && typeof check.player === 'object') ? check.player : {};
+
     // 1. Аккаунт уже привязан к этому игровому нику
-    let user = findUserByGameNickname(player.nickname);
+    let user = findUserByGameNickname(nickname);
 
     // 2. Аккаунт сайта с таким же ником (без привязки) — привязываем
     if (!user) {
-      user = findUserByUsername(player.nickname);
+      user = findUserByUsername(nickname);
       if (user) {
-        if (user.game_nickname && String(user.game_nickname).toLowerCase() !== String(player.nickname).toLowerCase()) {
+        if (user.game_nickname && String(user.game_nickname).toLowerCase() !== nickname.toLowerCase()) {
           return sendJson(res, 409, { error: 'Этот ник уже занят другим аккаунтом сайта.' });
         }
-        const linked = linkGameProfile(user.id, player.nickname);
+        const linked = linkGameProfile(user.id, nickname, verifiedPlayer);
         if (linked.error) return sendJson(res, 400, { error: linked.error });
       }
     }
@@ -2456,8 +2765,8 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       const salt = crypto.randomBytes(16).toString('hex');
       const randomPassword = crypto.randomBytes(32).toString('hex');
-      const userId = createUser(player.nickname, hashPassword(randomPassword, salt), salt, 0);
-      const linked = linkGameProfile(userId, player.nickname);
+      const userId = createUser(nickname, hashPassword(randomPassword, salt), salt, 0);
+      const linked = linkGameProfile(userId, nickname, verifiedPlayer);
       if (linked.error) return sendJson(res, 400, { error: linked.error });
       user = findUserById(userId);
     }
@@ -2470,7 +2779,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(
       res,
       200,
-      { ok: true, user: { id: user.id, username: user.username, gameNickname: player.nickname } },
+      { ok: true, user: { id: user.id, username: user.username, gameNickname: nickname } },
       { 'Set-Cookie': sessionCookie(token, SESSION_TTL_MS / 1000, isSecureRequest(req)) }
     );
   }
@@ -2490,11 +2799,11 @@ async function handleApi(req, res, pathname) {
     }
 
     let verifiedPlayer = null;
-    if (GAME_SERVER_URL) {
+    if (GAME_ACCOUNT_VERIFY_ENABLED) {
       if (!password) {
         return sendJson(res, 400, { error: 'Введите пароль от игрового аккаунта.' });
       }
-      const check = await verifyGameLogin(nickname, password);
+      const check = await verifyGameAccount(nickname, password);
       if (!check.ok) {
         return sendJson(res, check.status || 400, { error: check.error });
       }
@@ -2504,6 +2813,16 @@ async function handleApi(req, res, pathname) {
     const result = linkGameProfile(user.id, nickname, verifiedPlayer);
     if (result.error) return sendJson(res, 400, { error: result.error });
     return sendJson(res, 200, result);
+  }
+
+  // Конфигурация проверки игрового профиля для фронтенда:
+  // нужно ли запрашивать пароль и настроена ли проверка вообще.
+  if (pathname === '/api/game/verify-config' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      requiresPassword: GAME_ACCOUNT_VERIFY_ENABLED,
+      verifyEnabled: GAME_ACCOUNT_VERIFY_ENABLED,
+      via: GAME_SERVER_URL ? 'bridge' : (GAME_MYSQL_ENABLED ? 'mysql' : 'none'),
+    });
   }
 
   if (pathname === '/api/game/unlink' && req.method === 'POST') {

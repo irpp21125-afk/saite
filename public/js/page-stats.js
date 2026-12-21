@@ -23,8 +23,69 @@
         set('stat-registered', data.registered);
         set('stat-peak', data.peak);
         set('stat-servers', `${data.serversOnline}/${data.serversTotal}`);
+        renderTopPlayers(data.top || []);
       })
       .catch(() => {});
+  }
+
+  // Карточка сервера
+  function serverCard(s) {
+    const online = Number(s.online) || 0;
+    const max = Number(s.max_players) || 0;
+    const isOnline = Number(s.is_online) === 1;
+    const statusClass = isOnline ? 'on' : 'off';
+    const statusText = isOnline ? 'Онлайн' : 'Недоступен';
+    return `
+      <div class="card server-card">
+        <div class="server-top">
+          <h3>${escapeHtml(s.name)}</h3>
+          <span class="status ${statusClass}">${statusText}</span>
+        </div>
+        <div class="server-ip">IP: ${escapeHtml(String(s.host))}:${Number(s.port) || 0}</div>
+        <div class="server-meta">
+          <span>Онлайн: ${online} / ${max}</span>
+          <span>Режим: ${escapeHtml(s.mode || '—')}</span>
+        </div>
+      </div>`;
+  }
+
+  async function loadServers() {
+    const grid = document.getElementById('servers-grid');
+    if (!grid) return;
+    try {
+      const res = await fetch('/api/game/servers');
+      const servers = await res.json();
+      if (!servers.length) return;
+      grid.innerHTML = servers.map(serverCard).join('');
+    } catch {
+      /* оставляем статичную карточку */
+    }
+  }
+
+  // Топ игроков в игре (данные с игрового сервера)
+  function renderTopPlayers(top) {
+    const body = document.getElementById('top-players-body');
+    if (!body) return;
+    if (!top.length) {
+      body.innerHTML = `<tr><td colspan="6" style="color: var(--muted); text-align: center;">
+        Данные появятся, когда игровой сервер передаст статистику
+      </td></tr>`;
+      return;
+    }
+    body.innerHTML = top.map((p, i) => {
+      const kills = Number(p.kills) || 0;
+      const deaths = Number(p.deaths) || 0;
+      const kd = deaths > 0 ? (kills / deaths).toFixed(2) : kills.toFixed(2);
+      return `
+        <tr>
+          <td style="color: var(--muted);">${i + 1}</td>
+          <td><strong>${escapeHtml(p.nickname)}</strong></td>
+          <td style="color: var(--yellow); font-weight: 700;">${Number(p.level) || 1}</td>
+          <td>${(Number(p.hours) || 0).toFixed(1)}</td>
+          <td>${kd}</td>
+          <td>${escapeHtml(p.faction || '—')}</td>
+        </tr>`;
+    }).join('');
   }
 
   async function loadPlayers() {
@@ -112,6 +173,7 @@
   });
 
   loadStats();
+  loadServers();
   // Ждём, пока common.js загрузит currentUser
   setTimeout(loadPlayers, 400);
   window.addEventListener('load', () => setTimeout(loadPlayers, 800));

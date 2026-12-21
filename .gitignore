@@ -6,3 +6,4 @@ data/
 .DS_Store
 data.json
 test-json-fallback.js
+game-config.json

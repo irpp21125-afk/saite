@@ -86,7 +86,7 @@
           <div class="form-divider"><span>или</span></div>
 
           <h2 class="form-section-title">Вход через игровой сервер</h2>
-          <p class="sub">Введите ник, с которым вы играете на сервере RASEIU. Пароль не нужен — сервер сам проверит, что такой игрок существует.</p>
+          <p class="sub">Введите ник и пароль от вашего игрового аккаунта RASEIU. Сайт проверит их на сервере и впустит — создавать аккаунт сайта не нужно.</p>
 
           <div class="form-error" id="game-login-error"></div>
 
@@ -102,6 +102,18 @@
                 required
                 minlength="3"
                 maxlength="24"
+              >
+            </div>
+
+            <div class="field">
+              <label for="game-password">Пароль от игрового аккаунта</label>
+              <input
+                type="password"
+                id="game-password"
+                name="password"
+                autocomplete="current-password"
+                placeholder="Ваш пароль в игре"
+                required
               >
             </div>
 

@@ -72,30 +72,42 @@
       </section>
 
       <section class="section" style="padding-top: 0;">
-        <div class="grid grid-2">
+        <div class="grid grid-2" id="servers-grid">
           <div class="card server-card">
             <div class="server-top">
-              <h3>RASEIU: Classic</h3>
-              <span class="status off">Недоступен</span>
+              <h3>RASEIU</h3>
+              <span class="status off">Проверка...</span>
             </div>
-            <div class="server-ip">IP: скоро</div>
+            <div class="server-ip">IP: 185.207.214.14:1349</div>
             <div class="server-meta">
-              <span>Онлайн: 0 / 500</span>
+              <span>Онлайн: 0 / 300</span>
               <span>Режим: RP</span>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div class="card server-card">
-            <div class="server-top">
-              <h3>RASEIU: Racing</h3>
-              <span class="status soon">Скоро</span>
-            </div>
-            <div class="server-ip">IP: скоро</div>
-            <div class="server-meta">
-              <span>Онлайн: 0 / 300</span>
-              <span>Режим: Гонки</span>
-            </div>
-          </div>
+      <section class="section" style="padding-top: 0;">
+        <div class="panel">
+          <h3>🔥 Топ игроков в игре</h3>
+          <p style="color: var(--muted); font-size: 13.5px; margin-bottom: 16px;">
+            Данные с игрового сервера: часы, убийства и смерти
+          </p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th style="width: 60px;">#</th>
+                <th>Никнейм</th>
+                <th style="width: 90px;">Уровень</th>
+                <th style="width: 110px;">Часы</th>
+                <th style="width: 110px;">K / D</th>
+                <th>Фракция</th>
+              </tr>
+            </thead>
+            <tbody id="top-players-body">
+              <tr><td colspan="6" style="color: var(--muted); text-align: center;">Загрузка...</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

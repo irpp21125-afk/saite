@@ -525,12 +525,8 @@ function updateAccountPage() {
         </div>
 
         <div class="panel">
-          <h3>🎮 Мои серверы</h3>
-          <div class="empty">
-            <div class="big">🚧</div>
-            <h3>Игровая активность</h3>
-            <p>Статистика появится после запуска серверов</p>
-          </div>
+          <h3>🎮 Игровая статистика</h3>
+          ${renderGameStats(currentUser)}
         </div>
 
         <div class="panel">
@@ -543,6 +539,71 @@ function updateAccountPage() {
       </div>
     </div>
   `;
+}
+
+// Статистика игрока с игрового сервера (в личном кабинете привязанного акка)
+function renderGameStats(user) {
+  const gs = user && user.gameStats;
+  if (!user || !user.gameNickname) {
+    return `
+      <div class="empty">
+        <div class="big">🔗</div>
+        <h3>Профиль не привязан</h3>
+        <p>Войдите через игровой сервер или привяжите ник — и здесь появится ваша статистика из игры.</p>
+      </div>`;
+  }
+  if (!gs) {
+    return `
+      <div class="empty">
+        <div class="big">📡</div>
+        <h3>Данных пока нет</h3>
+        <p>Игрок ${escapeHtml(user.gameNickname)} ещё не передал статистику на сайт. Зайдите в игру и обновите страницу.</p>
+      </div>`;
+  }
+  const kd = Number(gs.deaths) > 0
+    ? (Number(gs.kills) / Number(gs.deaths)).toFixed(2)
+    : Number(gs.kills || 0).toFixed(2);
+  const lastSeen = gs.lastSeen
+    ? new Date(gs.lastSeen).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : '—';
+  const rows = [
+    ['Ник в игре', escapeHtml(gs.nickname)],
+    ['Уровень', Number(gs.level) || 1],
+    ['Часов в игре', (Number(gs.hoursPlayed) || 0).toFixed(1)],
+    ['Убийств', Number(gs.kills) || 0],
+    ['Смертей', Number(gs.deaths) || 0],
+    ['K / D', kd],
+    ['Фракция', escapeHtml(gs.faction || '—')],
+    ['Последний вход', escapeHtml(lastSeen)],
+  ];
+  return `
+    <div class="stats-strip" style="margin-bottom: 14px;">
+      <div class="stat-box">
+        <div class="stat-num">${Number(gs.level) || 1}</div>
+        <div class="stat-label">Уровень</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num">${(Number(gs.hoursPlayed) || 0).toFixed(1)}</div>
+        <div class="stat-label">Часов в игре</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num">${Number(gs.kills) || 0}</div>
+        <div class="stat-label">Убийств</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num">${kd}</div>
+        <div class="stat-label">K / D</div>
+      </div>
+    </div>
+    <table class="table">
+      <tbody>
+        ${rows.map(([label, value]) => `
+          <tr>
+            <td style="color: var(--muted); width: 50%;">${label}</td>
+            <td><strong>${value}</strong></td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
 }
 
 // ---------------- Панель Основателя (выдача должностей) ----------------
@@ -735,7 +796,10 @@ if (gameLoginForm) {
       const res = await apiFetch(`${CONFIG.apiUrl}/game/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nickname: formData.get('nickname') }),
+        body: JSON.stringify({
+          nickname: formData.get('nickname'),
+          password: formData.get('password'),
+        }),
       });
 
       const data = await res.json();
@@ -755,6 +819,19 @@ if (gameLoginForm) {
       errorEl.classList.add('show');
       submitBtn.disabled = false;
       submitBtn.textContent = '🎮 Войти через сервер';
+    }
+  });
+
+  // Если проверка игровых аккаунтов не настроена — прячем форму и поясняем
+  loadGameVerifyConfig().then((cfg) => {
+    if (cfg && cfg.verifyEnabled === false) {
+      const form = document.getElementById('game-login-form');
+      const err = document.getElementById('game-login-error');
+      if (form) form.style.display = 'none';
+      if (err) {
+        err.textContent = 'Вход через игровой сервер пока не настроен. Используйте обычный вход.';
+        err.classList.add('show');
+      }
     }
   });
 }
