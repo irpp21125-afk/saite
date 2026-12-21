@@ -1,20 +1,20 @@
 {
-  "_comment": "Скопируйте этот файл в game-config.json и заполните данными от вашей базы игрового сервера.",
+  "_comment": "Скопируйте этот файл в game-config.json и заполните данными подключения к базе игрового сервера.",
 
-  "_comment_mysql": "Прямая проверка аккаунтов в базе SA-MP. table/nickCol/passCol можно не заполнять — сайт определит их сам.",
   "mysql": {
     "host": "127.0.0.1",
     "port": 3306,
-    "user": "root",
+    "user": "СЮДА_ЛОГИН_БАЗЫ",
     "password": "СЮДА_ПАРОЛЬ_ОТ_БАЗЫ",
-    "database": "СЮДА_ИМЯ_БАЗЫ",
-    "table": "",
-    "nickCol": "",
-    "passCol": "",
-    "hash": "md5"
+    "database": "gs350747",
+    "table": "accounts",
+    "nickCol": "name",
+    "passCol": "password",
+    "saltCol": "salt",
+    "hash": "samp"
   },
 
-  "_comment_hash": "Как в базе хранится пароль игрового аккаунта: md5 (чаще всего в SA-MP), sha256, sha1, plain (открытым текстом) или auto (попробовать все).",
+  "_comment_hash": "Схема пароля мода. В RASEIU (auth_brpro.inc) используется open.mp SHA256_PassHash(password, salt) = sha256(password + salt), hex UPPER. Значение: samp (по умолчанию, точная формула мода), md5, sha256, sha1, plain, auto.",
 
   "_comment_gameServerUrl": "Альтернатива MySQL: адрес игрового сервера с HTTP-обработчиком /api/account/verify. Если задан — используется он.",
   "gameServerUrl": ""

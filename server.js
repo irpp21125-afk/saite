@@ -89,7 +89,9 @@ const GAME_MYSQL = {
   table: String(process.env.GAME_MYSQL_TABLE || GAME_CFG_MYSQL.table || '').trim(),
   nickCol: String(process.env.GAME_MYSQL_NICK_COL || GAME_CFG_MYSQL.nickCol || '').trim(),
   passCol: String(process.env.GAME_MYSQL_PASS_COL || GAME_CFG_MYSQL.passCol || '').trim(),
-  hash: String(process.env.GAME_MYSQL_HASH || GAME_CFG_MYSQL.hash || 'md5').trim().toLowerCase(),
+  saltCol: String(process.env.GAME_MYSQL_SALT_COL || GAME_CFG_MYSQL.saltCol || '').trim(),
+  // Схема пароля мода: SHA256_PassHash(password, salt) = sha256(password + salt) hex UPPER
+  hash: String(process.env.GAME_MYSQL_HASH || GAME_CFG_MYSQL.hash || 'samp').trim().toLowerCase(),
 };
 const GAME_MYSQL_ENABLED = Boolean(GAME_MYSQL.host && GAME_MYSQL.user && GAME_MYSQL.database);
 // Есть ли вообще способ проверить пароль игрового аккаунта
@@ -1194,17 +1196,77 @@ async function resolveMysqlSchema() {
   }
 }
 
-// Сравниваем введённый пароль с хэшем из базы (поддерживаем md5/sha256/авто/обычный текст)
-function gamePasswordMatches(stored, password) {
+// Сравниваем введённый пароль с хэшем из базы.
+// Поддерживает схемы: md5, sha256, sha1, plain и «авто».
+// Соль (колонка salt, если есть) учитывается в типичных схемах SA-MP/CRMP модов.
+function gamePasswordCandidates(password, salt) {
+  const H = (algo, value) => crypto.createHash(algo).update(value).digest('hex');
+  const raw = String(password);
+  const s = (salt === null || salt === undefined) ? '' : String(salt);
+  const out = new Set();
+
+  // без соли
+  out.add(H('md5', raw));
+  out.add(H('sha256', raw));
+  out.add(H('sha1', raw));
+  out.add(H('sha512', raw).slice(0, 64)); // первые 64 символа SHA-512
+  out.add(raw);
+
+  if (s) {
+    // типичные варианты «пароль + соль»
+    out.add(H('sha256', raw + s));
+    out.add(H('sha256', s + raw));
+    out.add(H('sha512', raw + s).slice(0, 64));
+    out.add(H('sha512', s + raw).slice(0, 64));
+    out.add(H('md5', raw + s));
+    out.add(H('md5', s + raw));
+    out.add(H('sha1', raw + s));
+    out.add(H('sha1', s + raw));
+    // двойное хэширование (хэш пароля уже сохранён как hex)
+    const sha256p = H('sha256', raw);
+    out.add(H('sha256', sha256p + s));
+    out.add(H('sha256', s + sha256p));
+    out.add(H('sha256', H('sha256', raw + s)));
+    // md5 пароля + соль в sha256
+    const md5p = H('md5', raw);
+    out.add(H('sha256', md5p + s));
+    out.add(H('sha256', s + md5p));
+  }
+  return out;
+}
+
+function gamePasswordMatches(stored, password, salt) {
   if (stored === null || stored === undefined) return false;
-  const s = String(stored).toLowerCase();
+  const target = String(stored).trim().toLowerCase();
   const mode = GAME_MYSQL.hash || 'auto';
-  const candidates = [];
-  if (mode === 'md5' || mode === 'auto') candidates.push(crypto.createHash('md5').update(password).digest('hex'));
-  if (mode === 'sha256' || mode === 'auto') candidates.push(crypto.createHash('sha256').update(password).digest('hex'));
-  if (mode === 'sha1' || mode === 'auto') candidates.push(crypto.createHash('sha1').update(password).digest('hex'));
-  if (mode === 'plain' || mode === 'auto') candidates.push(String(password).toLowerCase());
-  return candidates.some((c) => c === s);
+  const H = (algo, value) => crypto.createHash(algo).update(value).digest('hex');
+  const raw = String(password);
+  const s = (salt === null || salt === undefined) ? '' : String(salt);
+
+  // Схема мода RASEIU (open.mp SHA256_PassHash): sha256(password + salt), hex UPPER.
+  // Это точная формула из auth_brpro.inc: SHA256_PassHash(password, salt, hash, 65).
+  if (mode === 'samp' || mode === 'openmp' || mode === 'sha256_passhash') {
+    if (!s) return false;
+    return H('sha256', raw + s).toLowerCase() === target;
+  }
+
+  let allowed = gamePasswordCandidates(password, salt);
+  if (mode !== 'auto') {
+    // для явного режима оставляем только кандидатов этого типа (и plain)
+    const keep = new Set();
+    if (mode === 'md5') { keep.add(H('md5', raw)); if (s) { keep.add(H('md5', raw + s)); keep.add(H('md5', s + raw)); } }
+    if (mode === 'sha256') {
+      keep.add(H('sha256', raw));
+      if (s) { keep.add(H('sha256', raw + s)); keep.add(H('sha256', s + raw)); keep.add(H('sha256', H('sha256', raw) + s)); keep.add(H('sha256', s + H('sha256', raw))); }
+    }
+    if (mode === 'sha1') { keep.add(H('sha1', raw)); if (s) { keep.add(H('sha1', raw + s)); keep.add(H('sha1', s + raw)); } }
+    if (mode === 'plain') keep.add(raw);
+    allowed = keep;
+  }
+  for (const c of allowed) {
+    if (String(c).toLowerCase() === target) return true;
+  }
+  return false;
 }
 
 // Проверка ник + пароль через MySQL. Возвращает { ok, player? } или { ok:false, error, status }.
@@ -1231,17 +1293,67 @@ async function verifyGameAccountMysql(nickname, password) {
   try {
     conn = await pool.getConnection();
     const q = (id) => '`' + String(id).replace(/`/g, '``') + '`';
-    const sql = `SELECT ${q(schema.nickCol)} AS nick, ${q(schema.passCol)} AS pass FROM ${q(schema.table)} WHERE ${q(schema.nickCol)} = ? LIMIT 1`;
+    // Колонку соли ищем по имени (в CRMP-модах обычно `salt`)
+    const [cols] = await conn.query(
+      'SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+      [GAME_MYSQL.database, schema.table]
+    );
+    const colNames = cols.map((c) => c.name);
+    const saltCol = GAME_MYSQL.saltCol || colNames.find((c) => c.toLowerCase() === 'salt') || null;
+
+    const selectSalt = saltCol ? `, ${q(saltCol)} AS salt` : '';
+    const sql = `SELECT ${q(schema.nickCol)} AS nick, ${q(schema.passCol)} AS pass${selectSalt} FROM ${q(schema.table)} WHERE ${q(schema.nickCol)} = ? LIMIT 1`;
     const [rows] = await conn.execute(sql, [nickname]);
     if (!rows || !rows.length) {
       return { ok: false, status: 401, error: 'Игрок с таким ником не найден на сервере.' };
     }
-    if (!gamePasswordMatches(rows[0].pass, password)) {
+    const salt = saltCol ? rows[0].salt : null;
+    if (!gamePasswordMatches(rows[0].pass, password, salt)) {
       return { ok: false, status: 401, error: 'Неверный пароль от игрового аккаунта.' };
     }
     return { ok: true, player: { nickname: rows[0].nick || nickname } };
   } catch (err) {
     return { ok: false, status: 502, error: 'Ошибка проверки аккаунта: ' + err.message };
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// Читает игровую статистику из таблицы `accounts` (MySQL) по нику.
+// Возвращает объект или null, если база недоступна/не найдена.
+async function fetchAccountsGameStats(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick || !GAME_MYSQL_ENABLED) return null;
+  const pool = getMysqlPool();
+  if (!pool) return null;
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    // Таблица accounts в CRMP-модах; колонки уровня/часов/денег/убийств
+    const sql = `
+      SELECT name, level, totalhour, game_for_hour, money, bank, rub,
+             premium, admin, dmz_kills, capt_kills, online, last_login
+      FROM accounts WHERE name = ? LIMIT 1`;
+    const [rows] = await conn.execute(sql, [nick]);
+    if (!rows || !rows.length) return null;
+    const r = rows[0];
+    return {
+      nickname: r.name,
+      level: Number(r.level) || 1,
+      hoursPlayed: Number(r.totalhour) || Number(r.game_for_hour) || 0,
+      money: Number(r.money) || 0,
+      bank: Number(r.bank) || 0,
+      rub: Number(r.rub) || 0,
+      premium: Number(r.premium) || 0,
+      admin: Number(r.admin) || 0,
+      kills: (Number(r.dmz_kills) || 0) + (Number(r.capt_kills) || 0),
+      deaths: 0,
+      online: Number(r.online) === 1,
+      faction: null,
+      lastSeen: r.last_login ? new Date(Number(r.last_login) * 1000).toISOString() : null,
+    };
+  } catch {
+    return null;
   } finally {
     if (conn) conn.release();
   }
@@ -1417,17 +1529,11 @@ function querySampPlayers(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
         if (msg.length < 11 || msg.toString('ascii', 0, 4) !== 'SAMP') return finish(null);
         if (msg[10] !== 0x63) return finish(null); // только пакет 'c' (players)
         let off = 11; // 4 'SAMP' + 4 IP + 2 порт + 1 opcode
-        // Счётчик игроков: 1 байт (SA-MP) или 2 байта (open.mp)
-        let count = msg[off];
+        // Счётчик игроков в пакете 'c' — всегда 1 байт.
+        // (Нельзя пробовать 2 байта: в open.mp на этом месте уже лежит 4-байтная
+        //  длина первой строки, и младший байт её длины принимается за счётчик.)
+        const count = msg[off];
         off += 1;
-        if (off + 1 <= msg.length) {
-          const count2 = msg.readUInt16LE(off);
-          // Если 2-байтное число выглядит правдоподобнее — используем его
-          if (count2 > count && count2 <= 1000) {
-            count = count2;
-            off += 2;
-          }
-        }
         const players = [];
         for (let i = 0; i < count; i++) {
           if (off >= msg.length) break;
@@ -2294,6 +2400,14 @@ async function handleApi(req, res, pathname) {
           faction: player.faction || null,
           lastSeen: player.last_seen || null,
         };
+      }
+      // Если локальной записи нет — пробуем взять статистику напрямую из MySQL (accounts)
+      if (!gameStats) {
+        const acc = await fetchAccountsGameStats(user.game_nickname);
+        if (acc) {
+          gameStats = acc;
+          gameBalance = { bc: 0, rub: acc.rub || 0 };
+        }
       }
     }
 
