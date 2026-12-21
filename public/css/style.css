@@ -452,23 +452,41 @@ img, svg { display: block; max-width: 100%; }
 .status.on { background: rgba(79, 214, 168, 0.12); color: var(--green); border: 1px solid rgba(79, 214, 168, 0.4); }
 
 /* Полоса статистики */
-.stats-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
-.stats-strip.stats-5 { grid-template-columns: repeat(5, 1fr); }
-@media (max-width: 960px) {
-  .stats-strip.stats-5 { grid-template-columns: repeat(3, 1fr); }
-}
-@media (max-width: 760px) {
-  .stats-strip.stats-5 { grid-template-columns: repeat(2, 1fr); }
-}
+.stats-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.stats-strip.stats-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat-box {
+  min-width: 0;
   text-align: center;
   padding: 26px 12px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.stat-num { font-family: var(--font-head); font-size: 34px; color: var(--yellow); line-height: 1.1; }
-.stat-label { color: var(--muted); font-size: 13px; margin-top: 6px; }
+.stat-num {
+  font-family: var(--font-head);
+  font-size: clamp(18px, 3.6vw, 34px);
+  color: var(--yellow);
+  line-height: 1.1;
+  white-space: nowrap;
+  letter-spacing: -0.5px;
+}
+.stat-label {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .stats-strip.stats-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats-strip.stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 400px) {
+  .stats-strip { gap: 10px; }
+  .stat-box { padding: 18px 8px; }
+}
 
 /* Промо-акции на главной */
 .promo-card { position: relative; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
@@ -644,12 +662,23 @@ img, svg { display: block; max-width: 100%; }
 
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
 .panel + .panel { margin-top: 18px; }
-.panel h3 { font-size: 16px; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+.panel h3 { font-size: 16px; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .table { width: 100%; border-collapse: collapse; }
+.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap .table { min-width: 520px; }
 .table th, .table td { padding: 11px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 14px; }
-.table th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+.table th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; white-space: nowrap; }
+.table td { overflow-wrap: anywhere; }
 .table tr:last-child td { border-bottom: none; }
+@media (max-width: 760px) {
+  .table th, .table td { padding: 10px 9px; font-size: 13px; }
+  .table th { font-size: 10px; letter-spacing: 0.5px; }
+  .table-wrap .table { min-width: 0; }
+  .table .hide-sm { display: none; }
+  .table td strong.nick { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; display: inline-block; vertical-align: bottom; }
+}
+.nick { white-space: nowrap; }
 
 .soon-row {
   display: flex;
@@ -735,12 +764,13 @@ img, svg { display: block; max-width: 100%; }
 }
 .sidebar.open { transform: translateX(0); }
 
-/* На десктопе меню скрыто, появляется при наведении */
+/* На десктопе меню закреплено слева, контент сдвинут вправо */
 @media (min-width: 1024px) {
-  .sidebar { transform: translateX(-100%); }
-  .sidebar:hover,
-  .sidebar.open { transform: translateX(0); }
-  body.has-sidebar { padding-left: 0 !important; }
+  .sidebar { transform: translateX(0); }
+  body.has-sidebar { padding-left: 232px; }
+  .sidebar-backdrop { display: none !important; }
+  .burger { display: none !important; }
+  .sidebar-hotzone { display: none; }
 }
 
 .sidebar-brand {
@@ -846,7 +876,7 @@ img, svg { display: block; max-width: 100%; }
 }
 .sidebar-backdrop.show { opacity: 1; pointer-events: auto; }
 
-/* На десктопе меню выезжает при наведении, затемнение не нужно */
+/* на десктопе затемнение не нужно — меню закреплено */
 @media (min-width: 1024px) {
   .sidebar-backdrop { display: none !important; }
 }
@@ -870,15 +900,16 @@ img, svg { display: block; max-width: 100%; }
 @media (min-width: 1024px) {
   .sidebar { transform: translateX(0); }
   body.has-sidebar { padding-left: 232px; }
-  .sidebar-backdrop { display: none; }
+  .sidebar-backdrop { display: none !important; }
   .burger { display: none !important; }
+  .sidebar-hotzone { display: none; }
 }
 
 @media (max-width: 1023px) {
   .burger { display: flex; }
 }
 
-/* Горячая зона у левого края — активирует меню при наведении */
+/* Горячая зона у левого края (только на мобильных) — открывает меню */
 .sidebar-hotzone {
   position: fixed;
   top: 0;
@@ -1105,9 +1136,9 @@ body::after {
 /* ---------------- Адаптивность ---------------- */
 
 @media (max-width: 960px) {
-  .grid-4 { grid-template-columns: repeat(2, 1fr); }
-  .grid-3 { grid-template-columns: repeat(2, 1fr); }
-  .stats-strip { grid-template-columns: repeat(2, 1fr); }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .account-grid { grid-template-columns: 1fr; }
   .footer-grid { grid-template-columns: 1fr 1fr; }
 }
@@ -1118,8 +1149,14 @@ body::after {
   .header-auth { margin-left: auto; }
   .hero { padding: 60px 0 110px; }
   .hero-tree { width: 120px; bottom: 12px; }
-  .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); }
   .footer-grid { grid-template-columns: 1fr; }
   .news-card { flex-direction: column; }
   .section { padding: 44px 0; }
+}
+
+@media (max-width: 420px) {
+  .nav { gap: 0; }
+  .nav a { padding: 6px 8px; font-size: 13px; }
+  .nav .ext { display: none; }
 }

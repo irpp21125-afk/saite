@@ -1682,6 +1682,28 @@ async function fetchAccountsAll(limit = 200) {
   }
 }
 
+// Организованный список серверов: списки игроков (SA-MP) + полный набор
+// статистики, чтобы все страницы показывали одинаковые цифры.
+async function buildServersPayload() {
+  const servers = listGameServers();
+  const agg = await fetchGameAggregateStats();
+  const queryTotal = servers.reduce((sum, s) => sum + (Number(s.online) || 0), 0);
+  // Живой опрос SA-MP — основной источник онлайна; если игроки есть в базе
+  // игрового мода (online=1), берём большее значение.
+  const totalOnline = Math.max(queryTotal, agg ? agg.online : 0);
+  // Если у нас один сервер и живой опрос показывает 0, но в базе игроки
+  // онлайн есть — подставляем это число в карточку, чтобы не показывать
+  // на одной странице «онлайн 1», а на другой «0 / 300».
+  const list = servers.map((s) => ({
+    ...s,
+    online: servers.length === 1 ? totalOnline : (Number(s.online) || 0),
+    is_online: servers.length === 1
+      ? (Number(s.is_online) === 1 || totalOnline > 0 ? 1 : 0)
+      : Number(s.is_online) === 1 ? 1 : 0,
+  }));
+  return { servers: list, totalOnline, agg };
+}
+
 // ---------------- Единый аккаунт сайт + игра (MySQL accounts) ----------------
 // Сайт работает напрямую с таблицей accounts игрового мода:
 //  - ищет аккаунт по нику (регистр не важен);
@@ -2990,11 +3012,13 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/stats' && req.method === 'GET') {
     // Чистая статистика: никаких пользовательских данных и привилегий.
-    const servers = listGameServers();
+    const payload = await buildServersPayload();
+    const servers = payload.servers;
     const serversOnline = servers.filter((s) => Number(s.is_online) === 1).length;
 
     // Статистика игрового мира из базы мода (accounts): аккаунты, онлайн, часы, деньги
-    const agg = await fetchGameAggregateStats();
+    const agg = payload.agg;
+    const online = payload.totalOnline;
 
     let siteRegistered = 0;
     if (db) {
@@ -3002,11 +3026,6 @@ async function handleApi(req, res, pathname) {
     } else {
       siteRegistered = (jsonStore.users || []).length;
     }
-
-    // Онлайн: живой опрос SA-MP, если он ответил, иначе сумма из базы (accounts.online)
-    const queryOnline = servers.reduce((sum, s) => sum + (Number(s.online) || 0), 0);
-    const dbOnline = agg ? agg.online : 0;
-    const online = Math.max(queryOnline, dbOnline);
     const registered = agg ? agg.accounts : siteRegistered;
 
     // Топ игроков по часам: сначала game_players, если пусто — напрямую из accounts
@@ -3570,7 +3589,8 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname === '/api/game/servers' && req.method === 'GET') {
-    return sendJson(res, 200, listGameServers());
+    const payload = await buildServersPayload();
+    return sendJson(res, 200, payload.servers);
   }
 
   // Живой список игроков онлайн (данные с игрового сервера, пакет 'c')

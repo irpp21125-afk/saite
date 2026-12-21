@@ -52,11 +52,11 @@
         return `
           <tr>
             <td style="color:var(--muted);">${i + 1}</td>
-            <td><strong>${escapeHtml(p.nickname)}</strong></td>
+            <td><strong class="nick">${escapeHtml(p.nickname)}</strong></td>
             <td style="color:var(--yellow); font-weight:700;">${Number(p.level) || 1}</td>
             <td>${(Number(p.hours_played) || 0).toFixed(1)}</td>
-            <td>${kd}</td>
-            <td>${escapeHtml(p.faction || '—')}</td>
+            <td class="hide-sm">${kd}</td>
+            <td class="hide-sm">${escapeHtml(p.faction || '—')}</td>
           </tr>`;
       }).join('');
     } catch {

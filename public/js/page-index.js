@@ -85,9 +85,11 @@
     }
   }
 
-  fetch('/api/stats')
-    .then((r) => r.json())
-    .then((data) => {
+  async function loadStats() {
+    try {
+      const r = await fetch('/api/stats');
+      if (!r.ok) return;
+      const data = await r.json();
       const set = (id, value) => {
         const el = document.getElementById(id);
         if (el) el.textContent = value;
@@ -97,9 +99,15 @@
       set('stat-peak', data.peak);
       set('stat-servers', `${data.serversOnline}/${data.serversTotal}`);
       if (data.totals) set('stat-hours', formatNumber(data.totals.hours));
-    })
-    .catch(() => {});
+    } catch {
+      /* статистика останется нулевой — не страшно */
+    }
+  }
 
   loadServers();
   loadHome();
+  loadStats();
+  // Обновляем онлайн и статистику сама собой
+  setInterval(loadStats, 60_000);
+  setInterval(loadServers, 30_000);
 })();
