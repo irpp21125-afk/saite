@@ -1359,6 +1359,37 @@ async function fetchAccountsGameStats(nickname) {
   }
 }
 
+// Топ игроков из таблицы `accounts` (MySQL). Используется как фолбэк для
+// страницы статистики, пока игровой сервер не передал свои данные в game_players.
+async function fetchAccountsTop(limit = 10) {
+  if (!GAME_MYSQL_ENABLED) return [];
+  const pool = getMysqlPool();
+  if (!pool) return [];
+  const lim = Math.max(1, Math.min(50, Number(limit) || 10));
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    const sql = `
+      SELECT name, level, totalhour, game_for_hour, dmz_kills, capt_kills
+      FROM accounts
+      ORDER BY (COALESCE(totalhour, 0) + COALESCE(game_for_hour, 0)) DESC, level DESC
+      LIMIT ${lim}`;
+    const [rows] = await conn.query(sql);
+    return rows.map((r) => ({
+      nickname: r.name,
+      level: Number(r.level) || 1,
+      hours: Number(r.totalhour) || Number(r.game_for_hour) || 0,
+      kills: (Number(r.dmz_kills) || 0) + (Number(r.capt_kills) || 0),
+      deaths: 0,
+      faction: null,
+    }));
+  } catch {
+    return [];
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
 // Единая точка проверки игрового аккаунта: сначала HTTP-мост, затем MySQL.
 async function verifyGameAccount(nickname, password) {
   if (GAME_SERVER_URL) {
@@ -1529,33 +1560,23 @@ function querySampPlayers(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
         if (msg.length < 11 || msg.toString('ascii', 0, 4) !== 'SAMP') return finish(null);
         if (msg[10] !== 0x63) return finish(null); // только пакет 'c' (players)
         let off = 11; // 4 'SAMP' + 4 IP + 2 порт + 1 opcode
-        // Счётчик игроков в пакете 'c' — всегда 1 байт.
-        // (Нельзя пробовать 2 байта: в open.mp на этом месте уже лежит 4-байтная
-        //  длина первой строки, и младший байт её длины принимается за счётчик.)
-        const count = msg[off];
-        off += 1;
+        // Формат open.mp: после opcode 'c' идёт uint16 LE — количество игроков,
+        // затем для каждого: 1 байт длины имени, имя, 4 байта ID игрока (uint32 LE).
+        // Пример при 0 игроках: ...63 0000
+        // Пример при 1 игроке: ...63 0100 0b "HALLO_HALLO" 19000000
         const players = [];
-        for (let i = 0; i < count; i++) {
-          if (off >= msg.length) break;
-          // Строки: 1 байт длины (SA-MP) или 4 байта (open.mp)
-          let len;
-          if (off + 4 <= msg.length) {
-            const len4 = msg.readUInt32LE(off);
-            if (len4 <= msg.length - off - 4 && len4 <= 255) {
-              off += 4;
-              len = len4;
-            } else {
-              len = msg[off];
-              off += 1;
-            }
-          } else {
-            len = msg[off];
+        if (off + 2 <= msg.length) {
+          const count = msg.readUInt16LE(off);
+          off += 2;
+          for (let i = 0; i < count && off < msg.length; i++) {
+            const len = msg[off];
             off += 1;
+            if (len <= 0 || off + len > msg.length) break;
+            const name = msg.toString('utf8', off, off + len);
+            off += len;
+            if (off + 4 <= msg.length) off += 4; // ID игрока (uint32)
+            if (name) players.push(name);
           }
-          const end = Math.min(msg.length, off + len);
-          const name = msg.toString('utf8', off, end);
-          off = end;
-          if (name) players.push(name);
         }
         finish(players);
       } catch {
@@ -2459,8 +2480,9 @@ async function handleApi(req, res, pathname) {
       registered = (jsonStore.users || []).length;
     }
 
-    // Топ игроков по часам в игре (данные присылает игровой сервер)
-    const top = listGamePlayers().slice(0, 10).map((p) => ({
+    // Топ игроков по часам в игре: сначала данные игрового сервера (game_players),
+    // а если их ещё нет — берём напрямую из базы мода (accounts).
+    let top = listGamePlayers().slice(0, 10).map((p) => ({
       nickname: p.nickname,
       level: Number(p.level) || 1,
       hours: Number(p.hours_played) || 0,
@@ -2468,6 +2490,9 @@ async function handleApi(req, res, pathname) {
       deaths: Number(p.deaths) || 0,
       faction: p.faction || null,
     }));
+    if (!top.length) {
+      top = await fetchAccountsTop(10);
+    }
 
     return sendJson(res, 200, {
       online,
