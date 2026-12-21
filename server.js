@@ -1601,6 +1601,12 @@ async function refreshGameServersOnline() {
       }
     }
     trackOnlinePeak(totalOnline);
+    // Живой список игроков онлайн — с главного сервера (первого в списке)
+    if (servers.length) {
+      const players = await querySampPlayers(servers[0].host, servers[0].port);
+      if (players) liveOnlinePlayers = players;
+      else liveOnlinePlayers = [];
+    }
   } catch {
     /* не роняем сайт из-за опроса игрового сервера */
   } finally {
@@ -2920,6 +2926,11 @@ async function handleApi(req, res, pathname) {
 
   if (pathname === '/api/game/servers' && req.method === 'GET') {
     return sendJson(res, 200, listGameServers());
+  }
+
+  // Живой список игроков онлайн (данные с игрового сервера, пакет 'c')
+  if (pathname === '/api/game/online' && req.method === 'GET') {
+    return sendJson(res, 200, { online: liveOnlinePlayers.length, players: liveOnlinePlayers });
   }
 
   if (pathname === '/api/game/player' && req.method === 'POST') {
