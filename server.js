@@ -1394,6 +1394,88 @@ function updateGameServer(id, { online, isOnline, maxPlayers }) {
 const SERVER_QUERY_INTERVAL_MS = 15_000;
 const SERVER_QUERY_TIMEOUT_MS = 3000;
 
+// Живой список игроков онлайн: обновляется тем же опросом (пакет 'c').
+let liveOnlinePlayers = [];
+
+// Запрос списка игроков онлайн. Возвращает массив никнеймов или null.
+function querySampPlayers(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = dgram.createSocket('udp4');
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch { /* ignore */ }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+
+    socket.on('error', () => finish(null));
+    socket.on('message', (msg) => {
+      try {
+        if (msg.length < 11 || msg.toString('ascii', 0, 4) !== 'SAMP') return finish(null);
+        if (msg[10] !== 0x63) return finish(null); // только пакет 'c' (players)
+        let off = 11; // 4 'SAMP' + 4 IP + 2 порт + 1 opcode
+        // Счётчик игроков: 1 байт (SA-MP) или 2 байта (open.mp)
+        let count = msg[off];
+        off += 1;
+        if (off + 1 <= msg.length) {
+          const count2 = msg.readUInt16LE(off);
+          // Если 2-байтное число выглядит правдоподобнее — используем его
+          if (count2 > count && count2 <= 1000) {
+            count = count2;
+            off += 2;
+          }
+        }
+        const players = [];
+        for (let i = 0; i < count; i++) {
+          if (off >= msg.length) break;
+          // Строки: 1 байт длины (SA-MP) или 4 байта (open.mp)
+          let len;
+          if (off + 4 <= msg.length) {
+            const len4 = msg.readUInt32LE(off);
+            if (len4 <= msg.length - off - 4 && len4 <= 255) {
+              off += 4;
+              len = len4;
+            } else {
+              len = msg[off];
+              off += 1;
+            }
+          } else {
+            len = msg[off];
+            off += 1;
+          }
+          const end = Math.min(msg.length, off + len);
+          const name = msg.toString('utf8', off, end);
+          off = end;
+          if (name) players.push(name);
+        }
+        finish(players);
+      } catch {
+        finish(null);
+      }
+    });
+
+    const octets = String(host || '').split('.').map((n) => Number(n));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return finish(null);
+    }
+    const buf = Buffer.alloc(11);
+    buf.write('SAMP', 0, 'ascii');
+    buf[4] = octets[0]; buf[5] = octets[1]; buf[6] = octets[2]; buf[7] = octets[3];
+    buf.writeUInt16LE(Number(port) || 0, 8);
+    buf[10] = 0x63;
+    try {
+      socket.send(buf, 0, buf.length, Number(port) || 0, String(host), (err) => {
+        if (err) finish(null);
+      });
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 // Запрос статуса сервера. Возвращает { online, maxPlayers, hostname, gamemode, language }
 // или null, если сервер не ответил.
 function querySampServer(host, port, timeoutMs = SERVER_QUERY_TIMEOUT_MS) {
