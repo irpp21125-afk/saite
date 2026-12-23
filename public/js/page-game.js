@@ -31,6 +31,27 @@
     }
   }
 
+  // Живой список игроков онлайн (из /api/game/online — UDP-опрос сервера)
+  async function loadOnlinePlayers() {
+    const box = document.getElementById('online-players-list');
+    if (!box) return;
+    try {
+      const res = await fetch('/api/game/online');
+      const data = await res.json();
+      const players = Array.isArray(data.players) ? data.players : [];
+      if (!players.length) {
+        box.innerHTML = `<div class="empty"><div class="big">😴</div><h3>Сейчас в игре никого нет</h3>
+          <p>Сервер RASEIU работает — заходите, и вы появитесь в этом списке.</p></div>`;
+        return;
+      }
+      box.innerHTML = `<div class="online-tags">${players.map((nick) => `
+        <span class="online-tag"><span class="dot on"></span>${escapeHtml(nick)}</span>`).join('')}
+      </div>`;
+    } catch {
+      box.innerHTML = `<div class="empty"><div class="big">❌</div><h3>Ошибка загрузки</h3></div>`;
+    }
+  }
+
   async function loadGamePlayers() {
     const body = document.getElementById('game-players');
     if (!body) return;
@@ -66,6 +87,12 @@
 
   window.addEventListener('load', () => {
     loadServers();
+    loadOnlinePlayers();
     loadGamePlayers();
+    // Живой список онлайн обновляем каждые 30 секунд
+    setInterval(() => {
+      loadServers();
+      loadOnlinePlayers();
+    }, 30_000);
   });
 })();

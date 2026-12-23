@@ -488,6 +488,27 @@ img, svg { display: block; max-width: 100%; }
   .stat-box { padding: 18px 8px; }
 }
 
+/* Живой список игроков онлайн (страница «Сервер») */
+.online-tags { display: flex; flex-wrap: wrap; gap: 10px; }
+.online-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 600;
+}
+.online-tag .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(79, 214, 168, 0.7);
+}
+
 /* Промо-акции на главной */
 .promo-card { position: relative; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .promo-card::before {
