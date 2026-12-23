@@ -72,11 +72,17 @@ async function loadGameVerifyConfig() {
   if (gameVerifyConfig) return gameVerifyConfig;
   try {
     const res = await apiFetch(`${CONFIG.apiUrl}/game/verify-config`);
-    gameVerifyConfig = await res.json();
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    // Кешируем только успешный ответ — при ошибке попробуем в следующий раз
+    if (data && typeof data === 'object') {
+      gameVerifyConfig = data;
+      return gameVerifyConfig;
+    }
   } catch {
-    gameVerifyConfig = { requiresPassword: false };
+    /* сеть/сервер недоступен — не кешируем, форма останется доступной */
   }
-  return gameVerifyConfig;
+  return null;
 }
 
 async function renderGameVerify() {
@@ -822,7 +828,8 @@ if (gameLoginForm) {
     }
   });
 
-  // Если проверка игровых аккаунтов не настроена — прячем форму и поясняем
+  // Если проверка игровых аккаунтов явно отключена — прячем форму и поясняем.
+  // При временной недоступности (cfg === null) форму не трогаем.
   loadGameVerifyConfig().then((cfg) => {
     if (cfg && cfg.verifyEnabled === false) {
       const form = document.getElementById('game-login-form');
