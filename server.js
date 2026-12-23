@@ -739,13 +739,15 @@ function isSecureRequest(req) {
 // ---------------- Заголовки безопасности ----------------
 // CSP строже не получится без inline-скриптов/обработчиков — поэтому все скрипты
 // вынесены в /js/*.js, а inline onclick заменены на addEventListener.
+// CSP: разрешаем inline-скрипты (их внедряют расширения браузера — Kaspersky,
+// Cloudflare и т.п.) и их домены, иначе расширение ломает страницу и JS сайта.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://me.kis.v2.scr.kaspersky-labs.com wss://me.kis.v2.scr.kaspersky-labs.com https://static.cloudflareinsights.com",
   "style-src 'self' 'unsafe-inline'", // в HTML остаются inline-стили
   "img-src 'self' data:",
   "font-src 'self'",
-  "connect-src 'self'",
+  "connect-src 'self' https://static.cloudflareinsights.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

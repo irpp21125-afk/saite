@@ -785,63 +785,8 @@ if (loginForm) {
 }
 
 // ---------------- Форма входа через игровой сервер ----------------
-
-const gameLoginForm = document.getElementById('game-login-form');
-if (gameLoginForm) {
-  gameLoginForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const formData = new FormData(gameLoginForm);
-    const errorEl = document.getElementById('game-login-error');
-    const submitBtn = gameLoginForm.querySelector('button[type="submit"]');
-
-    errorEl.classList.remove('show');
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Проверка...';
-
-    try {
-      const res = await apiFetch(`${CONFIG.apiUrl}/game/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nickname: formData.get('nickname'),
-          password: formData.get('password'),
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        const params = new URLSearchParams(window.location.search);
-        const redirect = params.get('redirect');
-        window.location.replace(redirect && redirect.startsWith('/') ? redirect : '/account');
-      } else {
-        errorEl.textContent = data.error || 'Ошибка входа';
-        errorEl.classList.add('show');
-        submitBtn.disabled = false;
-        submitBtn.textContent = '🎮 Войти через сервер';
-      }
-    } catch {
-      errorEl.textContent = 'Сервер недоступен. Проверьте, что он запущен.';
-      errorEl.classList.add('show');
-      submitBtn.disabled = false;
-      submitBtn.textContent = '🎮 Войти через сервер';
-    }
-  });
-
-  // Если проверка игровых аккаунтов явно отключена — прячем форму и поясняем.
-  // При временной недоступности (cfg === null) форму не трогаем.
-  loadGameVerifyConfig().then((cfg) => {
-    if (cfg && cfg.verifyEnabled === false) {
-      const form = document.getElementById('game-login-form');
-      const err = document.getElementById('game-login-error');
-      if (form) form.style.display = 'none';
-      if (err) {
-        err.textContent = 'Вход через игровой сервер пока не настроен. Используйте обычный вход.';
-        err.classList.add('show');
-      }
-    }
-  });
-}
+// Логика формы вынесена в отдельный скрипт /js/game-login.js,
+// который подключается только на странице /login и работает независимо от common.js.
 
 // ---------------- Форма регистрации ----------------
 
