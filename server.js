@@ -361,7 +361,31 @@ try {
       updated_at TEXT NOT NULL
     )
   `);
-  // Настройки сайта (флаги «начальные данные уже засеяны» и т.п.)
+   // Покупки в магазине привилегий
+   db.exec(`
+     CREATE TABLE IF NOT EXISTS shop_purchases (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       service TEXT NOT NULL,
+       service_name TEXT NOT NULL,
+       days INTEGER NOT NULL,
+       price REAL NOT NULL,
+       source TEXT NOT NULL DEFAULT 'shop',
+       created_at TEXT NOT NULL
+     )
+   `);
+   // Промокоды
+   db.exec(`
+     CREATE TABLE IF NOT EXISTS site_promos (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       code TEXT NOT NULL UNIQUE,
+       service TEXT NOT NULL,
+       days INTEGER NOT NULL,
+       max_uses INTEGER NOT NULL DEFAULT 0,
+       used_count INTEGER NOT NULL DEFAULT 0,
+       created_at TEXT NOT NULL
+     )
+   `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS site_settings (
       key TEXT PRIMARY KEY,
@@ -844,7 +868,9 @@ const SERVICE_TYPES = [
   { id: 'goldvip', name: 'GoldVIP', game_group: 'goldvip', description: 'Расширенная VIP-услуга' },
   { id: 'premiumvip', name: 'PremiumVIP+', game_group: 'premiumvip', description: 'Максимальная VIP-услуга' },
 ];
-const SERVICE_MIN_LEVEL = 95; // Руководитель и выше
+const SHOP_PRICE_PER_DAY = { vip: 15, goldvip: 30, premiumvip: 50 };
+const SHOP_MIN_DAYS = 1;
+const SHOP_MAX_DAYS = 365;
 const SERVICE_MAX_DAYS = 3650;
 const SERVICE_SYNC_TIMEOUT_MS = 8000;
 const SERVICE_SYNC_INTERVAL_MS = 20_000;
@@ -3628,6 +3654,91 @@ async function handleApi(req, res, pathname) {
   // Публичный список типов услуг (нужен админ-панели для формы)
   if (pathname === '/api/services/types' && req.method === 'GET') {
     return sendJson(res, 200, SERVICE_TYPES);
+  }
+
+  // ---------------- Магазин привилегий ----------------
+  if (pathname === '/api/shop/services' && req.method === 'GET') {
+    const list = SERVICE_TYPES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      description: s.description,
+      pricePerDay: SHOP_PRICE_PER_DAY[s.id],
+      priceForDefault: SHOP_PRICE_PER_DAY[s.id] * 30,
+      defaultDays: 30,
+      minDays: SHOP_MIN_DAYS,
+      maxDays: SHOP_MAX_DAYS,
+    }));
+    return sendJson(res, 200, list);
+  }
+
+  if (pathname === '/api/shop/purchases' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Не авторизован.' });
+    if (db) {
+      const rows = db.prepare('SELECT * FROM shop_purchases WHERE user_id = ? ORDER BY id DESC').all(user.id);
+      return sendJson(res, 200, rows.map((r) => ({
+        id: r.id, createdAt: r.created_at, service: r.service, serviceName: r.service_name,
+        days: r.days, price: r.price, source: r.source,
+      })));
+    }
+    return sendJson(res, 200, []);
+  }
+
+  if (pathname === '/api/shop/buy' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Не авторизован.' });
+    const body = await readBody(req);
+    const service = String(body.service || '').trim().toLowerCase();
+    const days = Number(body.days);
+    const type = getServiceType(service);
+    if (!type) return sendJson(res, 400, { error: 'Неизвестная услуга.' });
+    if (!Number.isFinite(days) || days < SHOP_MIN_DAYS || days > SHOP_MAX_DAYS) {
+      return sendJson(res, 400, { error: `Срок от ${SHOP_MIN_DAYS} до ${SHOP_MAX_DAYS} дней.` });
+    }
+    const pricePerDay = SHOP_PRICE_PER_DAY[service];
+    const total = pricePerDay * days;
+    const dbUser = findUserById(user.id);
+    if (!dbUser) return sendJson(res, 404, { error: 'Пользователь не найден.' });
+    if (Number(dbUser.balance) < total) {
+      return sendJson(res, 400, { error: 'Недостаточно средств.' });
+    }
+    // списываем баланс
+    if (db) {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE id = ?').run(total, user.id);
+    } else {
+      dbUser.balance = Number(dbUser.balance) - total;
+    }
+    const grant = grantUserService({ userId: user.id, service, days, actor: { id: user.id, name: user.username } });
+    if (db) {
+      db.prepare('INSERT INTO shop_purchases (user_id, service, service_name, days, price, source, created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(user.id, service, type.name, days, total, 'shop', new Date().toISOString());
+    }
+    const fresh = findUserById(user.id);
+    return sendJson(res, 200, { ok: true, grant: { service: service, serviceName: type.name }, newBalance: Number(fresh.balance) });
+  }
+
+  if (pathname === '/api/promo/redeem' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Не авторизован.' });
+    const body = await readBody(req);
+    const code = String(body.code || '').trim().toUpperCase();
+    if (!code) return sendJson(res, 400, { error: 'Введите промокод.' });
+    // поиск промокода
+    let promo = null;
+    if (db) promo = db.prepare('SELECT * FROM site_promos WHERE code = ?').get(code);
+    if (!promo) return sendJson(res, 404, { error: 'Промокод не найден.' });
+    if (promo.max_uses > 0 && promo.used_count >= promo.max_uses) {
+      return sendJson(res, 400, { error: 'Лимит использований исчерпан.' });
+    }
+    const type = getServiceType(promo.service);
+    if (!type) return sendJson(res, 400, { error: 'Неизвестная услуга в промокоде.' });
+    grantUserService({ userId: user.id, service: promo.service, days: promo.days, actor: { id: 0, name: 'promo' } });
+    if (db) {
+      db.prepare('UPDATE site_promos SET used_count = used_count + 1 WHERE id = ?').run(promo.id);
+      db.prepare('INSERT INTO shop_purchases (user_id, service, service_name, days, price, source, created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(user.id, promo.service, type.name, promo.days, 0, 'promo', new Date().toISOString());
+    }
+    return sendJson(res, 200, { ok: true, service: type.name, days: promo.days });
   }
 
   // Список выдач (активные + история) и статус синхронизации — только администрация
