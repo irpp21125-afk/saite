@@ -835,4 +835,5 @@ if (registerForm) {
       submitBtn.textContent = 'Зарегистрироваться';
     }
   });
+  
 }
