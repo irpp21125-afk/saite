@@ -3861,4 +3861,5 @@ server.listen(PORT, HOST, () => {
   // Сразу спрашиваем реальный онлайн игрового сервера, дальше — раз в 15 секунд
   refreshGameServersOnline().catch(() => {});
   setInterval(() => { refreshGameServersOnline().catch(() => {}); }, SERVER_QUERY_INTERVAL_MS).unref();
+  
 });
