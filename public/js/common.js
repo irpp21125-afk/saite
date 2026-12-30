@@ -310,6 +310,7 @@ function renderSidebarNav() {
   const items = [
     { group: 'Сообщество' },
     { href: '/game', icon: '🎮', label: 'Игровой сервер' },
+    { href: '/shop', icon: '🛍️', label: 'Магазин привилегий' },
     { href: '/stocks', icon: '📈', label: 'Рынок акций' },
     { href: '/market', icon: '🛒', label: 'Торговая площадка' },
     { group: 'Аккаунт' },
@@ -533,6 +534,14 @@ function updateAccountPage() {
         <div class="panel">
           <h3>🎮 Игровая статистика</h3>
           ${renderGameStats(currentUser)}
+        </div>
+
+        <div class="panel">
+          <h3>🎖️ Привилегии</h3>
+          <p style="color: var(--muted); font-size: 14px; margin-bottom: 16px;">
+            VIP-привилегии можно купить за баланс аккаунта или активировать промокодом.
+          </p>
+          <a href="/shop" class="btn btn-sm btn-primary">Открыть магазин</a>
         </div>
 
         <div class="panel">

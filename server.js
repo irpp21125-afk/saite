@@ -384,6 +384,35 @@ try {
       synced_at TEXT
     )
   `);
+  // Промокоды: код выдаёт привилегию на N дней (или баланс)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS promo_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      service TEXT NOT NULL,
+      days INTEGER NOT NULL DEFAULT 30,
+      max_uses INTEGER,
+      uses INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `);
+  // Покупки привилегий в магазине (для истории и статистики)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shop_purchases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      username TEXT NOT NULL,
+      service TEXT NOT NULL,
+      days INTEGER NOT NULL,
+      price REAL NOT NULL,
+      grant_id INTEGER,
+      source TEXT NOT NULL DEFAULT 'buy',
+      created_at TEXT NOT NULL
+    )
+  `);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   // Миграция: привязка игрового профиля к аккаунту сайта
   try {
@@ -436,6 +465,10 @@ try {
       jsonStore.stockTrades ||= [];
       jsonStore.userServices ||= [];
       jsonStore.serviceSyncQueue ||= [];
+      jsonStore.promoCodes ||= [];
+      jsonStore.shopPurchases ||= [];
+      jsonStore.nextPromoId ||= (jsonStore.promoCodes.length + 1);
+      jsonStore.nextShopPurchaseId ||= (jsonStore.shopPurchases.length + 1);
       jsonStore.nextServiceId ||= (jsonStore.userServices.length + 1);
       jsonStore.nextServiceSyncId ||= (jsonStore.serviceSyncQueue.length + 1);
       jsonStore.nextAnnouncementId ||= (jsonStore.announcements.length + 1);
@@ -849,6 +882,22 @@ const SERVICE_MAX_DAYS = 3650;
 const SERVICE_SYNC_TIMEOUT_MS = 8000;
 const SERVICE_SYNC_INTERVAL_MS = 20_000;
 
+// ---------------- Магазин привилегий (донат) ----------------
+// Обычные пользователи покупают привилегии за баланс своего аккаунта сайта.
+// Цена за 1 день фиксирована для каждого типа услуги. Покупка автоматически
+// выдаёт услугу (grantUserService) — она попадёт в очередь синхронизации с игровым сервером.
+const SHOP_SERVICE_PRICES_RUB_PER_DAY = {
+  vip: 15,        // VIP — 15 ₽/день
+  goldvip: 30,    // GoldVIP — 30 ₽/день
+  premiumvip: 50, // PremiumVIP+ — 50 ₽/день
+};
+const SHOP_MIN_DAYS = 1;
+const SHOP_MAX_DAYS = 365;
+const SHOP_DEFAULT_DAYS = 30;
+
+// Промокоды: код → тип услуги + количество дней. Хранятся в таблице promo_codes.
+// maxUses = null — unlimited. adminOnly не используется (код вводит любой пользователь).
+
 function getServiceType(id) {
   const key = String(id || '').trim().toLowerCase();
   return SERVICE_TYPES.find((s) => s.id === key) || null;
@@ -1021,6 +1070,204 @@ function revokeUserService(id, actor) {
   const eventId = enqueueServiceSync('revoke', grant.id, { id: grant.user_id, username: grant.username, game_nickname: null }, grant.service, null);
   scheduleServiceSync(0);
   return { ok: true, eventId };
+}
+
+// ---------------- Магазин привилегий (покупка за баланс) + промокоды ----------------
+
+// Каталог для витрины: типы услуг с ценой за день и примерной ценой за 30 дней.
+function listShopServices() {
+  return SERVICE_TYPES.map((t) => {
+    const perDay = SHOP_SERVICE_PRICES_RUB_PER_DAY[t.id] || 0;
+    return {
+      id: t.id,
+      name: t.name,
+      description: t.description,
+      pricePerDay: perDay,
+      defaultDays: SHOP_DEFAULT_DAYS,
+      minDays: SHOP_MIN_DAYS,
+      maxDays: SHOP_MAX_DAYS,
+      priceForDefault: roundMoney(perDay * SHOP_DEFAULT_DAYS),
+    };
+  });
+}
+
+// Записать покупку в историю (и в SQLite, и в JSON-фолбэк).
+function recordShopPurchase({ userId, username, service, days, price, grantId, source }) {
+  const now = new Date().toISOString();
+  if (db) {
+    db.prepare(`
+      INSERT INTO shop_purchases (user_id, username, service, days, price, grant_id, source, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, username, service, days, price, grantId || null, source || 'buy', now);
+    return;
+  }
+  jsonStore.shopPurchases ||= [];
+  const id = jsonStore.nextShopPurchaseId = (jsonStore.nextShopPurchaseId || 1) + 1;
+  jsonStore.shopPurchases.push({ id, user_id: userId, username, service, days, price, grant_id: grantId || null, source: source || 'buy', created_at: now });
+  saveJsonStore();
+}
+
+// Покупка привилегии за баланс аккаунта сайта.
+function buyShopService(user, serviceId, days) {
+  const type = getServiceType(serviceId);
+  if (!type) return { error: 'Выберите привилегию: VIP, GoldVIP или PremiumVIP+.' };
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < SHOP_MIN_DAYS || d > SHOP_MAX_DAYS) {
+    return { error: `Срок: от ${SHOP_MIN_DAYS} до ${SHOP_MAX_DAYS} дней.` };
+  }
+  const perDay = SHOP_SERVICE_PRICES_RUB_PER_DAY[type.id] || 0;
+  if (perDay <= 0) return { error: 'Эта привилегия сейчас недоступна для покупки.' };
+  const total = roundMoney(perDay * d);
+  if (Number(user.balance) < total) {
+    return { error: `Недостаточно средств. Нужно ${total} ₽, у вас ${roundMoney(Number(user.balance))} ₽.` };
+  }
+
+  // Списываем баланс и выдаём услугу одной операцией
+  if (db) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE users SET balance = balance - ? WHERE id = ?').run(total, user.id);
+      const result = grantUserService({ userId: user.id, service: type.id, days: d, actor: null });
+      if (result.error) throw new Error(result.error);
+      recordShopPurchase({ userId: user.id, username: user.username, service: type.id, days: d, price: total, grantId: result.grant.id, source: 'buy' });
+      db.exec('COMMIT');
+      return { ok: true, total, newBalance: roundMoney(Number(user.balance) - total), grant: result.grant };
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      return { error: err.message || 'Не удалось оформить покупку.' };
+    }
+  }
+  const me = findUserById(user.id);
+  if (me) me.balance = Number(me.balance) - total;
+  const result = grantUserService({ userId: user.id, service: type.id, days: d, actor: null });
+  if (result.error) return { error: result.error };
+  recordShopPurchase({ userId: user.id, username: user.username, service: type.id, days: d, price: total, grantId: result.grant.id, source: 'buy' });
+  return { ok: true, total, newBalance: roundMoney(Number(me ? me.balance : 0)), grant: result.grant };
+}
+
+// ---------------- Промокоды ----------------
+
+function normalizePromoCode(code) {
+  return String(code || '').trim().toUpperCase();
+}
+
+function findPromoByCode(code) {
+  const norm = normalizePromoCode(code);
+  if (!norm) return null;
+  if (db) return db.prepare('SELECT * FROM promo_codes WHERE code = ?').get(norm) || null;
+  return (jsonStore.promoCodes || []).find((p) => normalizePromoCode(p.code) === norm) || null;
+}
+
+function listPromoCodes() {
+  if (db) return db.prepare('SELECT * FROM promo_codes ORDER BY id DESC').all();
+  return [...(jsonStore.promoCodes || [])].sort((a, b) => Number(b.id) - Number(a.id));
+}
+
+function createPromoCode({ code, service, days, maxUses, active, createdBy }) {
+  const norm = normalizePromoCode(code);
+  if (!/^[A-Z0-9_-]{3,32}$/.test(norm)) {
+    return { error: 'Код: 3–32 символа, латиница, цифры, «_» и «-».' };
+  }
+  const type = getServiceType(service);
+  if (!type) return { error: 'Укажите услугу: VIP, GoldVIP или PremiumVIP+.' };
+  const d = Number(days);
+  if (!Number.isInteger(d) || d < 1 || d > SERVICE_MAX_DAYS) {
+    return { error: `Дней: от 1 до ${SERVICE_MAX_DAYS}.` };
+  }
+  let max = null;
+  if (maxUses !== undefined && maxUses !== null && String(maxUses).trim() !== '') {
+    const n = Number(maxUses);
+    if (!Number.isInteger(n) || n < 1 || n > 1000000) {
+      return { error: 'Лимит использований: целое число от 1 (или пусто — без лимита).' };
+    }
+    max = n;
+  }
+  if (findPromoByCode(norm)) return { error: 'Такой код уже есть.' };
+  const now = new Date().toISOString();
+  const row = {
+    code: norm,
+    service: type.id,
+    days: d,
+    max_uses: max,
+    uses: 0,
+    active: active === false ? 0 : 1,
+    created_by: createdBy || '',
+    created_at: now,
+    updated_at: now,
+  };
+  if (db) {
+    const info = db.prepare(`
+      INSERT INTO promo_codes (code, service, days, max_uses, uses, active, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(row.code, row.service, row.days, row.max_uses, row.uses, row.active, row.created_by, row.created_at, row.updated_at);
+    return { ok: true, id: Number(info.lastInsertRowid) };
+  }
+  const id = jsonStore.nextPromoId = (jsonStore.nextPromoId || 1) + 1;
+  jsonStore.promoCodes ||= [];
+  jsonStore.promoCodes.push({ ...row, id });
+  saveJsonStore();
+  return { ok: true, id };
+}
+
+function updatePromoCode(id, patch) {
+  const pid = Number(id);
+  if (!Number.isInteger(pid) || pid <= 0) return { error: 'Неверный код промо.' };
+  const existing = db ? db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(pid) : (jsonStore.promoCodes || []).find((p) => Number(p.id) === pid);
+  if (!existing) return { error: 'Промокод не найден.' };
+  const now = new Date().toISOString();
+  const next = { ...existing };
+  if (patch.active !== undefined) next.active = patch.active ? 1 : 0;
+  if (patch.days !== undefined) {
+    const d = Number(patch.days);
+    if (!Number.isInteger(d) || d < 1 || d > SERVICE_MAX_DAYS) return { error: `Дней: от 1 до ${SERVICE_MAX_DAYS}.` };
+    next.days = d;
+  }
+  if (patch.max_uses !== undefined) {
+    next.max_uses = patch.max_uses === null || patch.max_uses === '' ? null : Number(patch.max_uses);
+  }
+  if (db) {
+    db.prepare('UPDATE promo_codes SET active = ?, days = ?, max_uses = ?, updated_at = ? WHERE id = ?')
+      .run(next.active, next.days, next.max_uses, now, pid);
+    return { ok: true };
+  }
+  Object.assign(existing, next, { updated_at: now });
+  saveJsonStore();
+  return { ok: true };
+}
+
+function deletePromoCode(id) {
+  const pid = Number(id);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (db) return db.prepare('DELETE FROM promo_codes WHERE id = ?').run(pid).changes > 0;
+  const before = (jsonStore.promoCodes || []).length;
+  jsonStore.promoCodes = (jsonStore.promoCodes || []).filter((p) => Number(p.id) !== pid);
+  if (jsonStore.promoCodes.length === before) return false;
+  saveJsonStore();
+  return true;
+}
+
+// Активация промокода пользователем. Возвращает результат выдачи услуги.
+function redeemPromoCode(user, code) {
+  const promo = findPromoByCode(code);
+  if (!promo) return { error: 'Промокод не найден.' };
+  if (!Number(promo.active)) return { error: 'Промокод больше не активен.' };
+  if (promo.max_uses !== null && promo.max_uses !== undefined && Number(promo.uses) >= Number(promo.max_uses)) {
+    return { error: 'Лимит использований промокода исчерпан.' };
+  }
+  const result = grantUserService({ userId: user.id, service: promo.service, days: Number(promo.days), actor: null });
+  if (result.error) return { error: result.error };
+  // Увеличиваем счётчик использований
+  if (db) {
+    db.prepare('UPDATE promo_codes SET uses = uses + 1, updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), Number(promo.id));
+  } else {
+    const p = (jsonStore.promoCodes || []).find((x) => Number(x.id) === Number(promo.id));
+    if (p) p.uses = Number(p.uses) + 1;
+    saveJsonStore();
+  }
+  recordShopPurchase({ userId: user.id, username: user.username, service: promo.service, days: Number(promo.days), price: 0, grantId: result.grant.id, source: 'promo' });
+  const type = getServiceType(promo.service);
+  return { ok: true, service: type ? type.name : promo.service, days: Number(promo.days), grant: result.grant };
 }
 
 // ---------------- Очередь синхронизации с игровым сервером ----------------
@@ -3012,6 +3259,63 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  // ---------------- Магазин привилегий (донат) + промокоды ----------------
+
+  // Каталог привилегий для витрины
+  if (pathname === '/api/shop/services' && req.method === 'GET') {
+    return sendJson(res, 200, listShopServices());
+  }
+
+  // Покупка привилегии за баланс аккаунта сайта
+  if (pathname === '/api/shop/buy' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 20, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много запросов. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const result = buyShopService(user, body.service, body.days);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, result);
+  }
+
+  // Активация промокода (доступна любому вошедшему пользователю)
+  if (pathname === '/api/promo/redeem' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    if (rateLimited(req, 15, 60_000)) {
+      return sendJson(res, 429, { error: 'Слишком много попыток. Подождите минуту.' });
+    }
+    const body = await readJsonBody(req);
+    const result = redeemPromoCode(user, body.code);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, result);
+  }
+
+  // История покупок/активаций текущего пользователя
+  if (pathname === '/api/shop/purchases' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user) return sendJson(res, 401, { error: 'Сначала войдите в аккаунт.' });
+    let rows;
+    if (db) {
+      rows = db.prepare('SELECT * FROM shop_purchases WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(user.id);
+    } else {
+      rows = (jsonStore.shopPurchases || [])
+        .filter((p) => Number(p.user_id) === Number(user.id))
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .slice(0, 50);
+    }
+    return sendJson(res, 200, rows.map((p) => ({
+      id: Number(p.id),
+      service: p.service,
+      serviceName: (getServiceType(p.service) || {}).name || p.service,
+      days: Number(p.days),
+      price: Number(p.price),
+      source: p.source || 'buy',
+      createdAt: p.created_at,
+    })));
+  }
+
   if (pathname === '/api/stats' && req.method === 'GET') {
     // Чистая статистика: никаких пользовательских данных и привилегий.
     const payload = await buildServersPayload();
@@ -3742,6 +4046,72 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true, acked: done });
   }
 
+  // ---------------- Админ: управление промокодами ----------------
+
+  // Список промокодов
+  if (pathname === '/api/admin/promos' && req.method === 'GET') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const promos = listPromoCodes().map((p) => ({
+      id: Number(p.id),
+      code: p.code,
+      service: p.service,
+      serviceName: (getServiceType(p.service) || {}).name || p.service,
+      days: Number(p.days),
+      maxUses: p.max_uses === null || p.max_uses === undefined ? null : Number(p.max_uses),
+      uses: Number(p.uses),
+      active: Boolean(Number(p.active)),
+      createdBy: p.created_by || '',
+      createdAt: p.created_at,
+    }));
+    return sendJson(res, 200, promos);
+  }
+
+  // Создать промокод
+  if (pathname === '/api/admin/promos' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const result = createPromoCode({
+      code: body.code,
+      service: body.service,
+      days: body.days,
+      maxUses: body.maxUses,
+      active: body.active !== false,
+      createdBy: user.username,
+    });
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, { ok: true, id: result.id });
+  }
+
+  // Изменить промокод (активность, дни, лимит)
+  if (pathname === '/api/admin/promos/update' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const result = updatePromoCode(body.id, body);
+    if (result.error) return sendJson(res, 400, { error: result.error });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // Удалить промокод
+  if (pathname === '/api/admin/promos/delete' && req.method === 'POST') {
+    const user = getSessionUser(cookies[SESSION_COOKIE]);
+    if (!user || user.rank_level < SERVICE_MIN_LEVEL) {
+      return sendJson(res, 403, { error: 'Доступ только от Руководителя (уровень 95+).' });
+    }
+    const body = await readJsonBody(req);
+    const ok = deletePromoCode(body.id);
+    if (!ok) return sendJson(res, 404, { error: 'Промокод не найден.' });
+    return sendJson(res, 200, { ok: true });
+  }
+
   return sendJson(res, 404, { error: 'Не найдено' });
 }
 
@@ -3775,6 +4145,7 @@ const PAGES = {
   '/admin': 'admin.html',
   '/announcements': 'announcements.html',
   '/game': 'game.html',
+  '/shop': 'shop.html',
 };
 
 function serveStatic(req, res, pathname) {
