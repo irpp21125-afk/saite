@@ -3886,6 +3886,7 @@ const PAGES = {
   '/admin': 'admin.html',
   '/announcements': 'announcements.html',
   '/game': 'game.html',
+  '/shop': 'shop.html',
 };
 
 function serveStatic(req, res, pathname) {
